@@ -115,8 +115,8 @@ def status(session, code: str, service_info: dict = None, response: str = "", **
     return text
 
 
-def skill(session, names: List[str], phase: str, service_info: dict = None) -> str:
+def skill(session, names: List[str], phase: str, service_info: dict = None, response: str = "") -> str:
     sid = ((service_info or {}).get("SERVICE_ID") or "") if isinstance(service_info, dict) else ""
     text, code, params = skill_status(names, phase, sid)
-    session.save_status_message(text, code=code, params=params)
+    session.save_status_message(text, response=response, code=code, params=params)
     return text

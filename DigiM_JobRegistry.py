@@ -39,6 +39,14 @@ def is_cancelled(job_id):
         return bool(j and j["cancel_requested"])
 
 
+def alive_threads(session_id, job_type=None):
+    with _LOCK:
+        return [j["thread"] for j in _JOBS.values()
+                if j.get("session_id") == session_id
+                and (job_type is None or j.get("type") == job_type)
+                and j["thread"].is_alive()]
+
+
 def list_jobs(user_id=None):
     with _LOCK:
         # Sweep entries whose threads are no longer alive

@@ -848,6 +848,29 @@ def _run_digest_background(session, service_info, user_info, session_id, session
         if unlock_on_complete:
             session.save_status("UNLOCKED")
 
+# Unlock once this session's digest threads are done, without holding up the
+# caller. Skipped when something already unlocked (an error or a cancel), so
+# its message is not wiped.
+def _unlock_after_digests(session):
+    _pending = djr.alive_threads(session.session_id, "digest")
+
+    def _unlock():
+        if session.get_status() == "LOCKED":
+            session.save_status("UNLOCKED")
+
+    if not _pending:
+        _unlock()
+        return
+
+    def _wait():
+        try:
+            for _t in _pending:
+                _t.join()
+        finally:
+            _unlock()
+
+    threading.Thread(target=_wait, daemon=True).start()
+
 # Function for one-shot execution
 def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_file, model_type="LLM",
                      sub_seq=1, user_input="", contents=[], situation={}, overwrite_items={},
@@ -2367,7 +2390,11 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                     # SKILLs ran — including the flag ones, which leave no log
                     # of their own because they are never invoked.
                     "_SELECTED_SKILLS":  in_execution.get("_SELECTED_SKILLS", {}),
-                    "_UNLOCK_ON_DIGEST": _is_last_chain,
+                    # Practice unlocks itself once the digest is done too:
+                    # AFTER skills and the turn's SETTING row are written
+                    # after the last chain, and a reader that sees UNLOCKED
+                    # reloads the turn as final.
+                    "_UNLOCK_ON_DIGEST": False,
                     # User Memory: propagate the immediate UI override downstream (None=unspecified -> downstream falls back to user master / system default)
                     "USER_MEMORY_LAYERS": in_execution.get("USER_MEMORY_LAYERS"),
                     # Propagate the multi-persona parallel-execution flags to the downstream DigiMatsuExecute
@@ -2676,7 +2703,9 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                 _answer_text or _after_input_text)
             # One line for the whole REPLACE group, so the UI does not look
             # like it is doing N separate things.
-            _st = dmmsg.skill(session, list(_replace_names), "AFTER", service_info)
+            # The answer stays on screen while it is being rewritten.
+            _st = dmmsg.skill(session, list(_replace_names), "AFTER", service_info,
+                              response=_answer_text or _after_input_text)
             yield service_info, user_info, "[STATUS]" + _st, {}
             _new_body, _replace_logs = _run_replace_skills(
                 service_info, user_info, session_id, session_name, in_agent_file,
@@ -2701,7 +2730,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
         # APPEND / RECORD — recorded next to the answer, never inside it.
         for _sk in _other_names:
             _cfg_sk = agent.skill_tools.get(_sk) or {}
-            _st = dmmsg.skill(session, [_sk], "AFTER", service_info)
+            _st = dmmsg.skill(session, [_sk], "AFTER", service_info,
+                              response=_answer_text or _after_input_text)
             yield service_info, user_info, "[STATUS]" + _st, {}
             _skill_out, _skill_exp, _skill_meta = _invoke_skill(
                 service_info, user_info, session_id, session_name,
@@ -2774,10 +2804,12 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
         raise e
 
     finally:
-        # If the background digest is already running, it will UNLOCK there
         # During multi-persona parallel execution, the caller (MultiPersona) UNLOCKs collectively, so the inner Practice does not
-        if not _digest_bg_started and not in_execution.get("_NO_UNLOCK"):
-            session.save_status("UNLOCKED")
+        if not in_execution.get("_NO_UNLOCK"):
+            if not _digest_bg_started:
+                session.save_status("UNLOCKED")
+            else:
+                _unlock_after_digests(session)
 
 
 # Wrapper generator for multi-persona parallel execution.
