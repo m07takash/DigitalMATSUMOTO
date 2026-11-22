@@ -2148,6 +2148,7 @@ Notion保存時は `notion_name` でプロパティ名を個別に指定でき�
 | `FANOUT_LIMIT` | 1ノードあたりの展開エッジ上限＝ハブの枝刈り（既定5） |
 | `DOMAIN_BONUS` | クエリがドメイン名（例:「海外動向」）を含むとき、一致ドメインのエッジに掛けるスコア倍率（既定1.3） |
 | `PROPS_LIMIT` | シードノードの状態（props）をコンテキストに出す最大件数（既定5） |
+| `SELF_NODES` | 話し手自身を表すノード名のリスト。回答はペルソナの一人称（私）で書かれて自分の名前が出ないため、Knowledge Utility の関係ごとの判定ではこれらを常に「回答に出ている」とみなす。未指定ならエージェントの `NAME` / `DISPLAY_NAME` |
 
 コンテキストは `■経路`（向き付きチェーン）・`■関係`（述語の括弧内に props をインライン表示）・`■主要エンティティの状態` の3ブロックで注入されます。参照ログは `query_mode="(GRAPH:local+domain:…)"` として既存の References / Detail Information に記録されます。
 
@@ -2874,7 +2875,7 @@ Chat サイドバーの2つのチェックボックスで、回答への付加�
 | **Diagrams** | `DIAGRAM_MODE` | 説明の中で **Markdown の表**と **Mermaid 図**（```mermaid フェンス）を使うようメインプロンプト末尾に指示を追加 |
 | **Emphasis** | `EMPHASIS_MODE` | 要点を **太字** で強調し、長い回答では見出し・箇条書きで整理するようメインプロンプト末尾に指示を追加 |
 
-**Reference Knowledge**: `## References` が LLM による追加パスなのに対し、こちらは検索ログ（`knowledge_selected`）から**コードで決定的に生成**します。したがって引用インジェクタが失敗しても影響を受けず、引用対象（Web/BOOK）が皆無のターンでも単独で機能します。Vector チャンク（dict）と PageIndex / Graph の LOG_TEMPLATE 文字列の両形式に対応し、`(RAG名, タイトル)` で重複排除して最大20件。
+**Reference Knowledge**: `## References` が LLM による追加パスなのに対し、こちらは検索ログ（`knowledge_selected`）から**コードで決定的に生成**します。したがって引用インジェクタが失敗しても影響を受けず、引用対象（Web/BOOK）が皆無のターンでも単独で機能します。Vector チャンク（dict）と PageIndex / Graph の LOG_TEMPLATE 文字列の両形式に対応し、`(RAG名, タイトル)` で重複排除して最大20件。Graph の行は、ログの `ID` が内部のノード ID（`ent_…->ent_…`）なので、タイトルの代わりに `text_short` から `主語-関係→目的語`（例: `マツモト-好む→ポケモン`）を出します。
 
 **保存先**: Reference Knowledge と Reference Info の節は回答本文（`response.text`）に入れず、`response.ref_sections` に保存して表示時に本文の下へ連結します（APPEND の SKILL と同じ扱い）。本文に混ぜると、メモリ・ダイジェスト・アナリティクス・Performance Explorer が参照リストを「エージェントの発言」として数えるためです。これより前に保存されたターンは本文の末尾に節を持っているので、読む側（`dmu.answer_body()`）で切り離します。分析ミラーでは本文が `response_text`、節が `response_refs` に入ります。
 
@@ -3584,12 +3585,17 @@ Knowledge Utility 散布図の **「全体集合」** ドット (背景の灰色
   - 赤 = 出力にあるが未検索（カバレッジギャップ） / グレー = 未使用
   - **シード** はグラフ上のラベルに**アンダーライン**、グラフ下に横一列チップで列挙
 - **📥 PNG ダウンロード** ボタン（グラフの下）— matplotlib で同じ配色を PNG bytes として書き出し
-- **HTML ノード / エッジ一覧**: エンティティ名 / エッジ text を状態カラー + 太字で色分け（シードはアンダーライン付き）
+- **関係ごとの活用度（質問と回答の比較）**（グラフの下）: そのターンで実際に注入した関係（参照ログの `ID` と `relation`）を1本ずつ判定し、x = 質問の文のうち最も近いものとの cos、y = 回答の文のうち最も近いものとの cos の散布図で示す（[DigiM_Graph.analyze_edge_utility](DigiM_Graph.py)）。対角線より上は「質問より回答に近い」関係
+  - **使用**: 話し手以外の端点のノード名が回答に出ている。回答の15%以上に現れる一般的な語（「AI」「仕事」など）は、回答の文との cos が 0.45 以上のときだけ数える。端点が質問に無いものは「質問に無い」として色を分ける
+  - **言い換えの候補**: 名前は出ていないが、cos 0.50 以上の文が回答にある（活用率には数えない）
+  - **関係の活用率** = 使用 ÷ 判定した関係。両端が話し手（`SELF_NODES`）の関係は判定から除く。参考として、注入した関係全体を1つの文章として測った cos（Q / A / Δ）も並べる。全体を1つで測ると、関係が数十本あるうちの数本しか使われないため値がほとんど動かない
+  - 費用は埋め込み1回（関係の文はプロセス内でキャッシュ）で、LLM は呼ばない。判定の一覧は「Scored relations」エクスパンダ。閾値は 2026-11 の実ターン20件で決めた暫定値（`DigiM_Graph.EU_*`）
+- **HTML ノード / エッジ一覧**（それぞれエクスパンダに格納）: エンティティ名 / エッジ text を状態カラー + 太字で色分け（シードはアンダーライン付き）
 - 分析は `DigiM_Graph.analyze_graph_usage(query, response, rag)` によりセッションログの (クエリ, 応答) から**オンデマンド再計算** — 実行時の記録は不要。link_output は node.name / node.aliases / dictionary.json aliases を **完全一致サブストリング**で拾う軽量 lexical マッチのため、応答の表記揺れ（例: 「松本」→ ノード名「松本敬史」）を拾うには `dictionary.json` の `aliases` または各ノードの `aliases` フィールド（概要・メンテ タブの編集で追加可）を充実させます
 
 **エージェント JSON の KNOWLEDGE 定義順で表示**: Vector / Graph の両セクションとも、そのターンを動かしたエージェントの `KNOWLEDGE` 配列（+ `BOOK`）の並び順でレンダリングされます（アルファベット順ではなく）。
 
-**Insight Analytics との統合**: [VAnalyticsArticle.py `analytics_insights`](VAnalyticsArticle.py) も同じ Graph 分析パイプラインを使用し、`_Graph_unified.svg` / `_Graph_unified.png` / `_Graph_SeedTrace.txt` を `user/common/analytics/insight/` に書き出します。加えて Graph 側の recall スコアは Notion **知識活用性** フィールドに `{"kind": "Graph", "combined": <float>, "node_recall": ..., "edge_recall": ..., ...}` の形で merge（Vector の `similarity_utility` と同一 dict に共存）。Monthly Analytics (`VAnalyticsMonthlyInsight`) はこの dict を検出したら `combined` を数値として拾って集計に組み込みます。
+**Insight Analytics との統合**: [VAnalyticsArticle.py `analytics_insights`](VAnalyticsArticle.py) も同じ Graph 分析パイプラインを使用し、`_Graph_unified.svg` / `_Graph_unified.png` / `_Graph_relation_utility.svg` / `_Graph_relation_utility.png`（関係ごとの活用度。凡例と集計を画像内に描く。注入した関係はページの「リファレンス」欄の Graph 参照から取り、無ければ入力だけから取得を再現して推定）/ `_Graph_SeedTrace.txt` を `user/common/analytics/insight/` に書き出します。加えて Graph 側のスコアは Notion **知識活用性** フィールドに `{"kind": "Graph", "score": "relation_utilization", "relation_utilization": <float>, "relations_used": ..., "relations_judged": ..., "relations_novel": ..., "paraphrase_candidates": ..., "recall": ..., "node_recall": ..., ...}` の形で merge（Vector の `similarity_utility` と同一 dict に共存）。見出しのスコアは `score` が指すキー（関係の活用率）で、Recall は参考値として残す。Monthly Analytics (`VAnalyticsMonthlyInsight`) は Graph のエントリから `relation_utilization` を集計に組み込み、これを持たない以前のページ（見出しが Recall で尺度が違う）は空欄（NaN）として集計から外します。以前のページを集計に入れたい場合は、そのページの分析をやり直します。回答には「考察_Draft」（空なら「考察_確定版」）を使います。リファレンスはドラフトを作ったターンのもので、確定版は手で書き直されてグラフのノード名を1つも含まないことがあるためです（その場合、関係が全部「未使用」、統合ビューが全部灰色になっていました）。統合ビューの「取得済み」も、取得をやり直さず、リファレンスの Graph 参照（そのターンで実際に注入した関係）で描きます。ラベルは色の付いた部分だけに付けます。
 
 ---
 

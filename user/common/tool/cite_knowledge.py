@@ -29,6 +29,16 @@ practice_folder_path = system_setting_dict["PRACTICE_FOLDER"]
 
 _KV_RE_CI = re.compile(r"'([^']+)'\s*:\s*'((?:[^'\\]|\\.)*)'")
 _NUM_RE_CI = re.compile(r"'([^']+)'\s*:\s*(-?\d+\.?\d*)")
+# Graph log entries: text_short is "(subject) --[relation]--> (object)", cut at
+# 50 characters, so the closing parenthesis may be missing.
+_GRAPH_SHORT_RE = re.compile(r"^\((.*?)\) --\[(.*?)\]--> \((.*?)\)?$")
+
+
+def _graph_title(text_short):
+    # The row's title is cut at 20 characters; the arrow form keeps the
+    # object visible where the bracket form would lose it.
+    m = _GRAPH_SHORT_RE.match(text_short or "")
+    return f"{m.group(1)}-{m.group(2)}→{m.group(3)}" if m else (text_short or "")
 
 
 def _iter_knowledge_chunks(knowledge_selected, book_names):
@@ -60,7 +70,11 @@ def _iter_knowledge_chunks(knowledge_selected, book_names):
             nums = dict(_NUM_RE_CI.findall(c))
             rag = kv.get("rag", "")
             cid = kv.get("ID", "") or kv.get("id", "") or kv.get("page_id", "")
-            title = kv.get("title", "") or cid
+            title = kv.get("title", "")
+            if not title and str(kv.get("DB", "")).lower() == "graph":
+                # A Graph entry has no title, and its ID is two internal node ids.
+                title = _graph_title(kv.get("text_short", ""))
+            title = title or cid
             sim_q = _as_float(nums.get("similarity_Q", nums.get("similarity_prompt", 0.0)))
             sim_a = _as_float(nums.get("similarity_A", nums.get("similarity_response", 0.0)))
             body = kv.get("summary", "") or kv.get("text_short", "")

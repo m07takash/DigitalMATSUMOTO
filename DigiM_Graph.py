@@ -1218,6 +1218,233 @@ def analyze_graph_usage(query, response_text, rag, query_vecs=None, queries=None
     }
 
 
+def usage_with_injected(usage, refs):
+    """Swap the replayed retrieval in `usage` for the relations the turn
+    actually injected (its Graph log entries), where they are known. A replay
+    seeded from somewhere else (Insight Analytics has no saved RAG queries)
+    paints a different "retrieved" set than the turn had."""
+    graph = usage["graph"]
+    by_key = {}
+    for i, e in enumerate(graph.get("edges", [])):
+        by_key.setdefault((e["source"], e["target"], e.get("relation", "")), i)
+    edges = []
+    for p in refs or []:
+        src, _, dst = str(p.get("ID", "")).partition("->")
+        ei = by_key.get((src, dst, p.get("relation", "")))
+        if ei is not None and ei not in edges:
+            edges.append(ei)
+    if not edges:
+        return usage
+    nodes = set()
+    for ei in edges:
+        nodes.add(graph["edges"][ei]["source"])
+        nodes.add(graph["edges"][ei]["target"])
+    edge_set = set(edges)
+    out = dict(usage)
+    out["seeds"] = [n for n in (usage.get("seeds") or []) if n in nodes]
+    out["seed_names"] = [graph["nodes"].get(n, {}).get("name", n) for n in out["seeds"]]
+    out["retrieved_edges"] = sorted(edges)
+    out["retrieved_nodes"] = sorted(nodes)
+    out["missed_nodes"] = [n for n in usage.get("output_nodes", {}) if n not in nodes]
+    out["missed_edges"] = [h for h in usage.get("output_edges", []) if h["index"] not in edge_set]
+    return out
+
+
+# ---------------------------------------------- relation-level utility ----
+# Judges each relation injected this turn instead of the whole context block:
+# the block holds ~80 relations of which a handful are used, so one vector of
+# it mostly says "this is about the persona" and moves little with use.
+# Thresholds were set on 20 real turns (Identity graph, 2026-11). Similarities
+# are max-over-sentences, so they are not comparable with the whole-answer
+# similarities of vector chunks.
+EU_GENERIC_DF = 0.15         # a name found in this share of answers is a common word ("AI", "仕事")
+EU_GENERIC_MIN_SIM = 0.45    # ...so its name match must also be said in a sentence
+EU_PARAPHRASE_SIM = 0.50     # no name match, but a sentence says much the same
+EU_MIN_SENTENCE_CHARS = 10   # headings like 「避けたいもの」 matched on the verb alone
+_EU_SPLIT = re.compile(r"(?<=[。！？!?])|\n+")
+_EU_VEC_CACHE = {}
+_EU_VEC_CACHE_MAX = 5000
+_EU_CORPUS = {"at": 0.0, "texts": []}
+
+
+def _eu_sentences(text):
+    out = []
+    for s in _EU_SPLIT.split(text or ""):
+        s = re.sub(r"^[\s\-\*・#>|\d\.\)]+", "", s).strip()
+        if len(s) >= EU_MIN_SENTENCE_CHARS:
+            out.append(s[:400])
+    return out
+
+
+def _eu_unit_vectors(texts, cache=False):
+    import numpy as np
+    if not texts:
+        return np.zeros((0, 1), dtype=np.float32)
+    model = dmu._embed_model_name()
+    todo = [t for t in dict.fromkeys(texts) if not cache or (model, t) not in _EU_VEC_CACHE]
+    got = {}
+    if todo:
+        for t, v in zip(todo, dmu.embed_texts_batch(todo)):
+            v = np.asarray(v, dtype=np.float32)
+            n = float(np.linalg.norm(v))
+            got[t] = v / n if n else v
+        # Relation sentences repeat across turns; answers do not.
+        if cache and len(_EU_VEC_CACHE) < _EU_VEC_CACHE_MAX:
+            for t, v in got.items():
+                _EU_VEC_CACHE[(model, t)] = v
+    return np.stack([got[t] if t in got else _EU_VEC_CACHE[(model, t)] for t in texts])
+
+
+def answer_corpus(fallback=(), limit=500, ttl_sec=3600):
+    """Recent answers, for telling common words from specific ones. The
+    analytics mirror when there is one, else what the caller has in hand."""
+    import time as _time
+    if _EU_CORPUS["texts"] and _time.time() - _EU_CORPUS["at"] < ttl_sec:
+        return _EU_CORPUS["texts"]
+    texts = []
+    try:
+        import DigiM_DB_Export as _dbex
+        if _dbex.auto_export_enabled():
+            import psycopg2
+            import DigiM_SessionStore as _dmss
+            _conn = psycopg2.connect(**_dmss.pg_connect_kwargs())
+            try:
+                with _conn.cursor() as _cur:
+                    _cur.execute("SELECT response_text FROM digim_dialogs WHERE model_type = 'LLM' "
+                                 "AND response_text <> '' ORDER BY id DESC LIMIT %s", (int(limit),))
+                    texts = [dmu.answer_body(r[0]) for r in _cur.fetchall() if r[0]]
+            finally:
+                _conn.close()
+    except Exception:
+        texts = []
+    if len(texts) < 30:
+        return [t for t in fallback if t]
+    _EU_CORPUS.update(at=_time.time(), texts=texts)
+    return texts
+
+
+def self_node_ids(graph, rag, agent_data=None):
+    """Nodes that stand for the speaker. An answer written in the persona's
+    voice says 私, not its own name, so these count as present in every answer.
+    RAG config SELF_NODES lists them; otherwise the agent's own names."""
+    names = list(rag.get("SELF_NODES") or [])
+    if not names and isinstance(agent_data, dict):
+        names = [agent_data.get(k) for k in ("NAME", "DISPLAY_NAME") if agent_data.get(k)]
+    wanted = {str(n).strip() for n in names if str(n).strip()}
+    return {nid for nid, n in graph.get("nodes", {}).items()
+            if n.get("name") in wanted or wanted & set(n.get("aliases") or [])}
+
+
+def analyze_edge_utility(query, response_text, rag, refs, agent_data=None, corpus=None,
+                         graph=None, dictionary=None):
+    """Which relations injected this turn the answer used, judged one by one.
+
+      used        the non-speaker end is named in the answer (a common word
+                  also needs a sentence close to the relation)
+      incidental  a common word named in passing
+      paraphrase  not named, but a sentence close to the relation; shown, not counted
+      unused / self (both ends are the speaker: no name to look for)
+
+    `refs` are the turn's parsed Graph log entries (ID "src->dst", relation),
+    i.e. what was actually injected — not a replay against today's graph.
+    Costs one embedding call (relation sentences are cached), no LLM.
+    """
+    import numpy as np
+    data_list = [d for d in rag.get("DATA", []) if d.get("DATA_TYPE") == "GRAPH"]
+    if not data_list:
+        return None
+    if graph is None or dictionary is None:
+        graph_dir = resolve_graph_dir(data_list[0]["DATA_NAME"])
+        graph = load_graph(graph_dir) if graph is None else graph
+        dictionary = load_dictionary(graph_dir) if dictionary is None else dictionary
+
+    by_key = {}
+    for i, e in enumerate(graph.get("edges", [])):
+        by_key.setdefault((e["source"], e["target"], e.get("relation", "")), i)
+    rows, seen = [], set()
+    for p in refs or []:
+        src, _, dst = str(p.get("ID", "")).partition("->")
+        key = (src, dst, p.get("relation", ""))
+        if not src or key in seen:
+            continue
+        seen.add(key)
+        ei = by_key.get(key)
+        if ei is not None:
+            e = graph["edges"][ei]
+            sname = graph["nodes"].get(src, {}).get("name", src)
+            dname = graph["nodes"].get(dst, {}).get("name", dst)
+            rel = e.get("relation", "") + _props_inline(e.get("props", {}))
+            line = f"({sname}) --[{rel}]--> ({dname})"
+            sentence = f"{sname} {rel} {dname}"
+        else:
+            # The graph was rebuilt since the turn; the log keeps a short form.
+            line = p.get("text_short", "") or f"({src}) --[{key[2]}]--> ({dst})"
+            sentence = re.sub(r"[()\[\]<>]|--", " ", line).strip()
+        rows.append({"index": ei, "source": src, "target": dst, "line": line, "sentence": sentence})
+    if not rows:
+        return None
+
+    selves = self_node_ids(graph, rag, agent_data)
+    in_a = link_output(response_text, graph, dictionary)["nodes"]
+    in_q = link_output(query, graph, dictionary)["nodes"]
+    corpus = list(corpus or [])
+    generic = set()
+    for nid in in_a:
+        name = graph["nodes"].get(nid, {}).get("name", "")
+        if corpus and name and sum(1 for t in corpus if name in t) / len(corpus) >= EU_GENERIC_DF:
+            generic.add(nid)
+
+    a_sents = _eu_sentences(response_text)
+    q_sents = _eu_sentences(query) or ([query[:400]] if query else [])
+    v_rel = _eu_unit_vectors([r["sentence"] for r in rows], cache=True)
+    blob = "".join(r["line"] + "\n" for r in rows)
+    v_other = _eu_unit_vectors([query[:6000] or " ", (response_text or " ")[:6000], blob] + a_sents + q_sents)
+    v_q, v_a, v_c = v_other[0], v_other[1], v_other[2]
+    v_as = v_other[3:3 + len(a_sents)]
+    v_qs = v_other[3 + len(a_sents):]
+
+    counts = {"used": 0, "incidental": 0, "paraphrase": 0, "unused": 0, "self": 0}
+    novel = 0
+    for i, r in enumerate(rows):
+        sa = v_as @ v_rel[i] if len(a_sents) else np.zeros(1)
+        sq = v_qs @ v_rel[i] if len(q_sents) else np.zeros(1)
+        r["a"] = round(float(sa.max()), 3)
+        r["q"] = round(float(sq.max()), 3)
+        r["a_sentence"] = a_sents[int(sa.argmax())][:160] if len(a_sents) else ""
+        others = [x for x in (r["source"], r["target"]) if x not in selves]
+        r["label"] = " / ".join(graph["nodes"].get(x, {}).get("name", x) for x in others) or r["sentence"][:16]
+        named = bool(others) and all(in_a.get(x) for x in others)
+        if named and (not any(x in generic for x in others) or r["a"] >= EU_GENERIC_MIN_SIM):
+            r["state"] = "used"
+            r["novel"] = any(not in_q.get(x) for x in others)
+            novel += r["novel"]
+        elif named:
+            r["state"] = "incidental"
+        elif r["a"] >= EU_PARAPHRASE_SIM and a_sents:
+            r["state"] = "paraphrase"
+        else:
+            r["state"] = "self" if not others else "unused"
+        counts[r["state"]] += 1
+
+    judged = len(rows) - counts["self"]
+    return {
+        "rows": rows,
+        "counts": counts,
+        "injected": len(rows),
+        "judged": judged,
+        "utilization": round(counts["used"] / judged, 3) if judged else None,
+        "novel": novel,
+        "self_nodes": sorted(graph["nodes"].get(n, {}).get("name", n) for n in selves),
+        "generic_nodes": sorted(graph["nodes"].get(n, {}).get("name", n) for n in generic),
+        # The whole-block comparison, kept for reference next to the per-relation one.
+        "block": {"q": round(float(v_q @ v_c), 3), "a": round(float(v_a @ v_c), 3),
+                  "delta": round(float(v_a @ v_c - v_q @ v_c), 3)},
+        "thresholds": {"generic_df": EU_GENERIC_DF, "generic_min_sim": EU_GENERIC_MIN_SIM,
+                       "paraphrase_sim": EU_PARAPHRASE_SIM},
+        "corpus_size": len(corpus),
+    }
+
+
 def build_graph_context(query, rag, exec_info=None, query_vecs=None, meta_searches=None):
     """Entry point used by DigiM_Context.create_rag_context (RETRIEVER='Graph').
     Returns (rag_context, rag_selected) in the same shape the Vector /

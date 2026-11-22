@@ -1142,6 +1142,29 @@ def _knowledge_utility_targets(visible_dict, seq_from):
     return targets
 
 
+def _session_answer_texts(session):
+    out = []
+    for _subs in (getattr(session, "chat_history_dict", None) or {}).values():
+        for _k2, _e in (_subs or {}).items():
+            if _k2 == "SETTING" or not isinstance(_e, dict):
+                continue
+            if (_e.get("setting") or {}).get("type") == "LLM":
+                out.append(dmu.answer_body((_e.get("response") or {}).get("text", "") or ""))
+    return out
+
+
+def _edge_utility_or_error(query, answer, rag_cfg, refs, agent_data, graph, session):
+    # The session's own answers stand in for the analytics mirror when there
+    # is none, to tell common words from specific ones.
+    import DigiM_Graph as _dmg_eu
+    try:
+        return _dmg_eu.analyze_edge_utility(
+            dmt.strip_skill_wraps(query or ""), answer, rag_cfg, refs, agent_data=agent_data,
+            corpus=_dmg_eu.answer_corpus(_session_answer_texts(session)), graph=graph)
+    except Exception as _e:
+        return {"error": str(_e)}
+
+
 def _run_knowledge_utility_turn(session, target, ak_mode, dim_mode, exec_info):
     _v2 = target["entry"]
     _seq, _sub = target["seq"], target["sub_seq"]
@@ -1176,6 +1199,10 @@ def _run_knowledge_utility_turn(session, target, ak_mode, dim_mode, exec_info):
                     _q_text_gu, _resp_text_gu, _gu_rag_cfg,
                     queries=(_saved_traces.get(_gu_rag_name) or {}).get("queries") or None,
                 )
+                if _usage:
+                    _usage["edge_utility"] = _edge_utility_or_error(
+                        _q_text_gu, _resp_text_gu, _gu_rag_cfg, _gu_by_name[_gu_rag_name],
+                        _agent_data_gu, _usage.get("graph"), session)
                 _gu_out[_gu_rag_name] = _usage or {"error": "analyze_graph_usage returned None"}
             except Exception as _gu_e:
                 _gu_out[_gu_rag_name] = {"error": str(_gu_e)}
@@ -11885,6 +11912,10 @@ def main():
                                                                 _q_text_gu, _resp_text_gu, _gu_rag_cfg,
                                                                 queries=_saved_q,
                                                             )
+                                                            if _usage:
+                                                                _usage["edge_utility"] = _edge_utility_or_error(
+                                                                    _q_text_gu, _resp_text_gu, _gu_rag_cfg, _gu_by_name[_gu_rag_name],
+                                                                    _agent_data_gu, _usage.get("graph"), st.session_state.session)
                                                             _gu_out[_gu_rag_name] = _usage or {"error": "analyze_graph_usage returned None"}
                                                         except Exception as _gu_e:
                                                             _gu_out[_gu_rag_name] = {"error": str(_gu_e)}
@@ -12200,11 +12231,31 @@ def main():
                                                             )
                                                         except Exception as _png_e:
                                                             st.caption(f"_(PNG generation failed: {_png_e})_")
+                                                        # Per injected relation: how close the question and
+                                                        # the answer each come to it.
+                                                        _eu = _gu_usage.get("edge_utility")
+                                                        if _eu and not _eu.get("error"):
+                                                            st.markdown("**Relation utility: question vs answer**", unsafe_allow_html=True)
+                                                            _eu_sum = _dgu_main.edge_utility_summary_md(_eu)
+                                                            st.markdown(_eu_sum, unsafe_allow_html=True)
+                                                            st.markdown(_dgu_main.edge_utility_legend_html(), unsafe_allow_html=True)
+                                                            _eu_svg = _dgu_main.render_edge_utility_svg(_eu)
+                                                            st.markdown(_eu_svg, unsafe_allow_html=True)
+                                                            download_data.append({"role": "analytics",
+                                                                                  "content": f"##### {_gu_rag_name} (Relation utility)\n\n{_eu_sum}"})
+                                                            download_data.append({"role": "analytics", "html": _eu_svg})
+                                                            with st.expander(f"Scored relations ({_eu.get('injected', 0)})", expanded=False):
+                                                                st.dataframe(pd.DataFrame(_dgu_main.edge_utility_rows(_eu)),
+                                                                             hide_index=True, use_container_width=True)
+                                                        elif _eu:
+                                                            st.warning(f"Relation utility failed ({_gu_rag_name}): {_eu['error']}")
+                                                        else:
+                                                            st.caption("Run Knowledge Utility again to add the question-vs-answer comparison per relation.")
                                                         _tbl_html = _dgu_main.unified_usage_tables_html(_gu_usage)
-                                                        st.markdown("**Nodes**  <sub>colored by state; seeds underlined</sub>", unsafe_allow_html=True)
-                                                        st.markdown(_tbl_html["nodes_html"], unsafe_allow_html=True)
-                                                        st.markdown("**Edges**", unsafe_allow_html=True)
-                                                        st.markdown(_tbl_html["edges_html"], unsafe_allow_html=True)
+                                                        with st.expander("Nodes (colored by state; seeds underlined)", expanded=False):
+                                                            st.markdown(_tbl_html["nodes_html"], unsafe_allow_html=True)
+                                                        with st.expander("Edges", expanded=False):
+                                                            st.markdown(_tbl_html["edges_html"], unsafe_allow_html=True)
                                                         _missed_n_main = len(_gu_usage.get("missed_nodes") or [])
                                                         _missed_e_main = len(_gu_usage.get("missed_edges") or [])
                                                         if _missed_n_main or _missed_e_main:

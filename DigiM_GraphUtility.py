@@ -483,6 +483,227 @@ def unified_legend_html():
     return f'<div style="padding:4px 0 8px 0;line-height:1.6;">{chips}</div>'
 
 
+# Relation-level utility (DigiM_Graph.analyze_edge_utility): one point per
+# relation injected this turn, placed by how close its best-matching sentence
+# is in the question (x) and in the answer (y).
+COL_ORANGE = "#f08c00"
+EU_STATES = [
+    # state, fill, stroke, radius, legend
+    ("used_novel", COL_BLUE,    COL_BLUE,    6.0, "Used, not in the question"),
+    ("used",       COL_SKYBLUE, COL_BLUE,    6.0, "Used, already in the question"),
+    ("paraphrase", COL_ORANGE,  COL_ORANGE,  6.0, "Paraphrase candidate (not counted)"),
+    ("incidental", "#ffffff",   "#8b90a0",   5.0, "Common word named in passing"),
+    ("self",       "#ffffff",   COL_BG_NODE, 3.5, "Speaker only (not judged)"),
+    ("unused",     COL_BG_NODE, COL_BG_NODE, 3.5, "Unused"),
+]
+
+
+def _eu_style_key(row):
+    if row.get("state") == "used":
+        return "used_novel" if row.get("novel") else "used"
+    return row.get("state", "unused")
+
+
+def _eu_range(eu):
+    rows = (eu or {}).get("rows") or []
+    thr = ((eu.get("thresholds") or {}).get("paraphrase_sim")) or 0.5
+    vals = [r.get("a", 0) for r in rows] + [r.get("q", 0) for r in rows] + [thr]
+    lo = max(0.0, math.floor((min(vals) - 0.02) * 20) / 20)
+    hi = min(1.0, math.ceil((max(vals) + 0.02) * 20) / 20)
+    if hi - lo < 0.1:
+        hi = min(1.0, lo + 0.1)
+    return lo, hi, thr
+
+
+def render_edge_utility_svg(eu, width=880, height=440, font_size=11, show_legend=False):
+    """`show_legend` puts the summary line and the legend inside the SVG, for
+    a file read on its own (Insight Analytics); the WebUI draws them as HTML."""
+    rows = (eu or {}).get("rows") or []
+    if not rows:
+        return ""
+    lo, hi, thr = _eu_range(eu)
+    legend_rows = []
+    if show_legend:
+        cur, x = [], 0
+        for item in EU_STATES:
+            iw = 22 + len(item[4]) * 6.2
+            if cur and x + iw > width - 20:
+                legend_rows.append(cur)
+                cur, x = [], 0
+            cur.append((x, item))
+            x += iw
+        if cur:
+            legend_rows.append(cur)
+    head = (40 + 18 * len(legend_rows)) if show_legend else 0
+    height = height + head
+    pl, pr, pt, pb = 60, 24, 16 + head, 46
+    w, h = width - pl - pr, height - pt - pb
+
+    def sx(v): return pl + (v - lo) / (hi - lo) * w
+    def sy(v): return pt + (1 - (v - lo) / (hi - lo)) * h
+
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+             f'viewBox="0 0 {width} {height}" '
+             f'style="background:#ffffff;font-family:sans-serif;max-width:100%">',
+             '<style>.eu-tip{opacity:0;pointer-events:none}.eu-pt:hover .eu-tip{opacity:1}'
+             '.eu-pt:hover circle{stroke-width:2.4}</style>']
+    if show_legend:
+        for li, line in enumerate(edge_utility_summary_lines(eu)):
+            parts.append(f'<text x="10" y="{16 + 16 * li}" font-size="{font_size}" fill="{COL_TEXT}">'
+                         f'{html.escape(line)}</text>')
+        for li, row in enumerate(legend_rows):
+            y = 52 + 18 * li
+            for x, (_, fill, stroke, _, label) in row:
+                parts.append(f'<circle cx="{16 + x:.1f}" cy="{y - 4}" r="5" fill="{fill}" stroke="{stroke}"/>')
+                parts.append(f'<text x="{26 + x:.1f}" y="{y}" font-size="11" fill="{COL_TEXT}">'
+                             f'{html.escape(label)}</text>')
+    step = 0.05 if hi - lo <= 0.5 else 0.1
+    t = math.ceil(lo / step) * step
+    while t <= hi + 1e-9:
+        parts.append(f'<line x1="{sx(t):.1f}" y1="{pt}" x2="{sx(t):.1f}" y2="{pt + h}" stroke="#eef0f4"/>')
+        parts.append(f'<line x1="{pl}" y1="{sy(t):.1f}" x2="{pl + w}" y2="{sy(t):.1f}" stroke="#eef0f4"/>')
+        parts.append(f'<text x="{sx(t):.1f}" y="{pt + h + 14}" font-size="10" fill="{COL_TEXT_DIM}" '
+                     f'text-anchor="middle">{t:.2f}</text>')
+        parts.append(f'<text x="{pl - 6}" y="{sy(t) + 3:.1f}" font-size="10" fill="{COL_TEXT_DIM}" '
+                     f'text-anchor="end">{t:.2f}</text>')
+        t += step
+    parts.append(f'<rect x="{pl}" y="{pt}" width="{w}" height="{h}" fill="none" stroke="#c9ccd4"/>')
+    # Above the diagonal = closer to the answer than to the question.
+    parts.append(f'<line x1="{sx(lo):.1f}" y1="{sy(lo):.1f}" x2="{sx(hi):.1f}" y2="{sy(hi):.1f}" '
+                 f'stroke="#8b90a0" stroke-dasharray="4 4"/>')
+    parts.append(f'<text x="{sx(hi) - 4:.1f}" y="{sy(hi) + 14:.1f}" font-size="10" fill="{COL_TEXT_DIM}" '
+                 f'text-anchor="end">A = Q</text>')
+    if lo < thr < hi:
+        parts.append(f'<line x1="{pl}" y1="{sy(thr):.1f}" x2="{pl + w}" y2="{sy(thr):.1f}" '
+                     f'stroke="{COL_ORANGE}" stroke-dasharray="2 4"/>')
+        parts.append(f'<text x="{pl + 4}" y="{sy(thr) - 4:.1f}" font-size="10" fill="{COL_ORANGE}">'
+                     f'paraphrase {thr:.2f}</text>')
+    parts.append(f'<text x="{pl + w / 2:.1f}" y="{height - 8}" font-size="{font_size}" fill="{COL_TEXT}" '
+                 f'text-anchor="middle">Closest sentence in the question (cos)</text>')
+    parts.append(f'<text x="14" y="{pt + h / 2:.1f}" font-size="{font_size}" fill="{COL_TEXT}" '
+                 f'text-anchor="middle" transform="rotate(-90 14 {pt + h / 2:.1f})">'
+                 f'Closest sentence in the answer (cos)</text>')
+
+    style = {s[0]: s for s in EU_STATES}
+    order = {s[0]: i for i, s in enumerate(reversed(EU_STATES))}
+    for r in sorted(rows, key=lambda r: order.get(_eu_style_key(r), 0)):
+        key = _eu_style_key(r)
+        _, fill, stroke, rad, _ = style.get(key, style["unused"])
+        x, y = sx(r.get("q", 0)), sy(r.get("a", 0))
+        tip = (f'{r.get("line", "")}  A {r.get("a", 0):.3f} / Q {r.get("q", 0):.3f}'
+               + (f'\n{r.get("a_sentence", "")}' if r.get("a_sentence") else ""))
+        parts.append(f'<g class="eu-pt"><title>{html.escape(tip)}</title>'
+                     f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{rad}" fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>')
+        label = html.escape(str(r.get("label", ""))[:18])
+        if key in ("used_novel", "used", "paraphrase"):
+            parts.append(f'<text x="{x + 8:.1f}" y="{y + 4:.1f}" font-size="10" fill="{COL_TEXT}">{label}</text>')
+        else:
+            parts.append(f'<text class="eu-tip" x="{x + 8:.1f}" y="{y + 4:.1f}" font-size="10" '
+                         f'fill="{COL_TEXT_DIM}">{label}</text>')
+        parts.append('</g>')
+    parts.append('</svg>')
+    return "".join(parts)
+
+
+def edge_utility_legend_html():
+    chips = ""
+    for _, fill, stroke, _, label in EU_STATES:
+        chips += (
+            f'<span style="display:inline-flex;align-items:center;'
+            f'margin:0 12px 6px 0;font-size:12px;color:{COL_TEXT};">'
+            f'<span style="display:inline-block;width:12px;height:12px;'
+            f'border-radius:50%;background:{fill};border:1px solid {stroke};'
+            f'margin-right:6px;"></span>{html.escape(label)}</span>')
+    return f'<div style="padding:4px 0 8px 0;line-height:1.6;">{chips}</div>'
+
+
+def edge_utility_summary_lines(eu):
+    c = eu.get("counts") or {}
+    rate = eu.get("utilization")
+    blk = eu.get("block") or {}
+    return [f"Relation utilization = {'N/A' if rate is None else f'{rate:.3f}'} "
+            f"({c.get('used', 0)} of {eu.get('judged', 0)} judged used; {eu.get('novel', 0)} not in the question)",
+            f"Paraphrase candidates {c.get('paraphrase', 0)} · Common words named in passing {c.get('incidental', 0)}"
+            f" · Whole block cos Q {blk.get('q', 0):.3f} / A {blk.get('a', 0):.3f} (Δ {blk.get('delta', 0):+.3f})"]
+
+
+def render_edge_utility_png(eu, width=880, height=500, dpi=150):
+    """PNG of render_edge_utility_svg with the legend drawn in."""
+    import io
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib import rcParams
+    from matplotlib.lines import Line2D
+    rcParams["font.family"] = "Noto Sans CJK JP"
+    rows = (eu or {}).get("rows") or []
+    fig = plt.figure(figsize=(width / dpi, height / dpi), dpi=dpi)
+    if not rows:
+        buf = io.BytesIO(); fig.savefig(buf, format="png"); plt.close(fig)
+        return buf.getvalue()
+    lo, hi, thr = _eu_range(eu)
+    ax = fig.add_axes([0.09, 0.11, 0.88, 0.66])
+    ax.set_xlim(lo, hi); ax.set_ylim(lo, hi)
+    ax.grid(color="#eef0f4", linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.plot([lo, hi], [lo, hi], ls="--", color="#8b90a0", lw=0.8)
+    ax.text(hi - 0.005, hi - 0.02, "A = Q", ha="right", va="top", fontsize=6, color=COL_TEXT_DIM)
+    if lo < thr < hi:
+        ax.axhline(thr, ls=":", color=COL_ORANGE, lw=0.9)
+        ax.text(lo + 0.005, thr + 0.004, f"paraphrase {thr:.2f}", fontsize=6, color=COL_ORANGE)
+    style = {s[0]: s for s in EU_STATES}
+    order = {s[0]: i for i, s in enumerate(reversed(EU_STATES))}
+    for r in sorted(rows, key=lambda r: order.get(_eu_style_key(r), 0)):
+        key = _eu_style_key(r)
+        _, fill, stroke, rad, _ = style.get(key, style["unused"])
+        ax.scatter([r.get("q", 0)], [r.get("a", 0)], s=(rad * 1.25) ** 2, c=fill, edgecolors=stroke,
+                   linewidths=0.8, zorder=3 + order.get(key, 0))
+        if key in ("used_novel", "used", "paraphrase"):
+            ax.annotate(str(r.get("label", ""))[:18], (r.get("q", 0), r.get("a", 0)), xytext=(4, 2),
+                        textcoords="offset points", fontsize=6, color=COL_TEXT, zorder=20)
+    ax.set_xlabel("Closest sentence in the question (cos)", fontsize=7)
+    ax.set_ylabel("Closest sentence in the answer (cos)", fontsize=7)
+    ax.tick_params(labelsize=6)
+    fig.text(0.01, 0.98, "\n".join(edge_utility_summary_lines(eu)), fontsize=6.5, color=COL_TEXT,
+             va="top", linespacing=1.5)
+    handles = [Line2D([0], [0], marker="o", linestyle="", markersize=5, markerfacecolor=fill,
+                      markeredgecolor=stroke, label=label) for _, fill, stroke, _, label in EU_STATES]
+    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.01, 0.905), ncol=3,
+               fontsize=6, frameon=False, handletextpad=0.3, columnspacing=1.2)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor="#ffffff")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def edge_utility_summary_md(eu):
+    c = eu.get("counts") or {}
+    rate = eu.get("utilization")
+    rate_s = "N/A" if rate is None else f"{rate:.3f}"
+    blk = eu.get("block") or {}
+    return (f"**Relation utilization** = **{rate_s}** "
+            f"({c.get('used', 0)} of {eu.get('judged', 0)} judged relations used; "
+            f"{eu.get('novel', 0)} not in the question) · "
+            f"Paraphrase candidates: {c.get('paraphrase', 0)} · "
+            f"Common words named in passing: {c.get('incidental', 0)} · "
+            f"Whole block cos: Q {blk.get('q', 0):.3f} / A {blk.get('a', 0):.3f} "
+            f"(Δ {blk.get('delta', 0):+.3f})")
+
+
+def edge_utility_rows(eu):
+    """Rows for the relation table, most telling first."""
+    rank = {"used_novel": 0, "used": 1, "paraphrase": 2, "incidental": 3, "unused": 4, "self": 5}
+    label = {s[0]: s[4] for s in EU_STATES}
+    out = []
+    for r in sorted((eu or {}).get("rows") or [],
+                    key=lambda r: (rank.get(_eu_style_key(r), 9), -r.get("a", 0))):
+        out.append({"State": label.get(_eu_style_key(r), r.get("state", "")),
+                    "Relation": r.get("line", ""),
+                    "A": r.get("a", 0.0), "Q": r.get("q", 0.0),
+                    "Closest answer sentence": r.get("a_sentence", "")})
+    return out
+
+
 def graph_recall_scores(usage):
     """Compute the per-turn Graph Recall shown in the Knowledge Utility
     summary. Nodes only (per user spec: edges intentionally excluded — the
