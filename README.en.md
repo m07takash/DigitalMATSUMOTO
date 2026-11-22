@@ -97,10 +97,36 @@ Digital MATSUMOTO lab LLC
 
 ## Reference documents
 
+The ideas behind this program, and setup and authoring procedures more detailed than this README, are in the following documents.
+
 - [Overview and architecture description(JPN)](docs/Overview_of_DigitalMATSUMOTO.pdf)
-- [Feature list (conceptual level)](docs/FEATURE_LIST.md)
+- [Feature list (conceptual level)](docs/FEATURE_LIST.en.md)
+- [Knowledge graph authoring guide](docs/KNOWLEDGE_GRAPH_GUIDE.en.md) — how to write a graph for Graph RAG so the knowledge you want is actually retrieved
+- [Knowledge graph skill (JPN)](docs/SKILL_KNOWLEDGE_GRAPH.md) — a skill definition that has an LLM turn text or a table into JSON (triples and node properties) that Graph RAG ingests as is
+- [NGINX setup](docs/SETUP_NGINX.en.md) — a reverse proxy to publish the container over HTTPS (Let's Encrypt)
+- [PostgreSQL setup (Docker)](docs/SETUP_POSTGRESQL.en.md) / [Azure PostgreSQL setup](docs/SETUP_POSTGRESQL_AZURE.en.md) — building the database for chat history and analytics from scratch
+- [Migrating the Docker image to a closed network (Azure)](docs/SETUP_OFFLINE_DOCKER.en.md) — bringing a pre-built image into an environment without pip / Git / apt
+
+Every document except the skill definition also has a Japanese version (the same name without `.en`).
 
 ## Architecture overview
+
+This chapter explains what this program is built for (the conceptual model) and which parts realize it (the technical composition). For the role of each module see "Main modules" next, and for where files live see "Directory structure".
+
+**How one turn is processed** (the WebUI chat and the API's `/run` take the same path):
+
+1. **Accept** — lock the session so the same session cannot run twice at once.
+2. **Thinking** (when enabled) — analyse the question and decide the execution settings: which practice (Habit), Books, Web search and SKILLs to use.
+3. **BEFORE SKILLs** — tools that run before the answer, such as inserting Web search results into the input as reference material.
+4. **The practice chain** — run the steps written in the practice in order. An LLM step does the following.
+   - Web search (when enabled), RAG query generation and meta search (in parallel), and knowledge retrieval (Knowledge / Book; Vector, Graph, PageIndex)
+   - Assemble the prompt, in this order: session summary → information about the dialogue partner (user memory) → knowledge → prompt template → user input → situation. The persona goes in the system prompt and earlier conversation is passed as memory
+   - Run the main LLM, then citation injection
+   - Save to the history. The conversation digest is generated in the background, and the turn is also exported to the analytics mirror when PostgreSQL is configured
+5. **AFTER SKILLs** — tools that run after the answer (translation, sentiment scores, and so on). Their output is saved apart from the answer body and joined to it on display.
+6. **Unlock** — release the session once the last step has been saved.
+
+What was passed to the LLM, the knowledge referenced and the tokens of each turn can be checked in the chat's **Detail Information** and **Analytics Results**.
 
 ### Conceptual model: Original / AI / User three-way loop
 
@@ -215,10 +241,31 @@ DigitalMATSUMOTO/
 
 ## Environment setup / installation
 
+The program runs inside a Docker container. Steps 1–6 take you to a WebUI you can use from the browser; steps 7 and 8 are only for the environments that need them.
+
+| Step | What | When |
+|---|---|---|
+| Prerequisites | Docker and an LLM API key | Required |
+| 1–3 | Clone the repository, build the image, start the container | Required |
+| 4 | Create the configuration files (`system.env` / `setting.yaml` / `startup.sh`) | Required; they are not in the image |
+| 5–6 | Launch the application and verify it | Required |
+| 7 | Nginx reverse proxy | When publishing over HTTPS / your own domain |
+| 8 | Deploying to a closed network (Azure) | Environments without Internet access |
+
+Once launched, the WebUI (Streamlit) listens on port 8501 and the API (FastAPI) on port 8899. Agents, RAG, master data and the rest are configured in the next chapter, "Setup guide".
+
 ### Prerequisites
 
 - Docker is installed
 - You have obtained an API key for one of the LLMs (OpenAI / Google Gemini / Anthropic Claude / Grok)
+- The embeddings used by knowledge vector search (RAG), conversation-memory similarity and analytics are made with an OpenAI embedding model (`EMBEDDING_MODEL` in `system.env`, default `text-embedding-3-large`). Even if you use an LLM other than OpenAI, prepare an OpenAI or Azure OpenAI (`EMBED_PROVIDER="azure"`) key for the embeddings
+
+Prepare the following only for the features you use (the program starts without them).
+
+- A Web search API key — to add Web information to answers (see "Web search configuration")
+- PostgreSQL — to keep chat history or master data in a database, or to use the analytics mirror ([docs/SETUP_POSTGRESQL.en.md](docs/SETUP_POSTGRESQL.en.md))
+- A Notion token — to use Notion as a RAG source or as the feedback store
+- Ports 8501 (WebUI) and 8899 (API) free. To change them, change `-p` in "3. Start the container"
 
 ### 1. Clone the repository
 
@@ -558,6 +605,23 @@ To deploy into a closed (air-gapped) Azure environment where pip / Git / apt are
 ---
 
 ## Setup guide
+
+This chapter configures the agent and its knowledge on the environment launched in the previous chapter. The bundled samples (`sample_*.json`, `agent_10Sample.json` and so on) work as they are, so the quickest route is to get it running first and then read and change the sections you need. The sections are ordered as: what an agent needs to run (master data, the history store, knowledge, the agent itself, the processing flow), features that supplement answers, then operations.
+
+| Section | What it decides |
+|---|---|
+| Master data configuration | The masters under `user/common/mst/`: login users and permissions, the RAG list, prompt templates and so on. Kept in JSON or PostgreSQL |
+| Chat-history storage backend | Where chat history is stored (JSON / PostgreSQL / CosmosDB), the analytics mirror and history archiving |
+| RAG data configuration | Preparing and ingesting the knowledge the agent holds (Vector / Graph / PageIndex) |
+| Agent configuration | One JSON with the persona, the LLM, knowledge, Habits, SKILLs and so on |
+| Practice configuration | In what order a turn calls LLMs and tools (the chain) |
+| Web search configuration | The search engines used to add Web information to answers, and how results are injected |
+| Tool Plugin System | Adding non-LLM actions (SKILL / Tool / slash commands) |
+| Citation injection | The extra pass that adds `[N]` markers and References for the sources |
+| Auto URL fetching | Fetching the page behind a URL in the input as an attachment |
+| User Memory | Remembering the dialogue partner's traits, interests and values across sessions |
+| Background job management | Listing and cancelling running jobs such as RAG updates and digest generation |
+| How to launch | The commands that start the WebUI, the API and the benchmark |
 
 ### Master data configuration
 
@@ -3350,12 +3414,23 @@ You can ask the agent questions using the same pipeline as Chat (DigiMatsuExecut
 
 ### PageIndex
 
-- **Tree structure display**: Visualize the page index hierarchy as a tree
-- **Page sensitivity analysis**: Page selection simulation by LLM
+Choosing **PageIndex** as the data source opens a dedicated screen for checking a Book (a document split into pages) through its table of contents. A PageIndex has no vectors, so instead of scatter plots and clusters it shows the page tree and a page-selection simulation. The screen has, from top to bottom:
+
+- **Page Tree / Page Content** — the tree of pages by category on the left and the body of the selected page on the right. Category, timestamp and tags appear above the body.
+- **Data List** — ID, title, summary, tags and category of every page.
+- **Page Sensitivity** — enter a question and the maximum number of pages to pick (Max Pages, 1–10, default 5) and press **Analyze**; the default agent the chat uses to search a PageIndex (`agent_55PageIndexSearch.json`) picks the pages. Picked pages get `▶` in the tree and are listed below. If the Book sets another agent in `SUPPORT_AGENT`, the chat may pick differently.
+- **Ask Agent** — ask an agent with the page list (ID, title, category, summary) and, if run, the Page Sensitivity result as context.
+
+The LLM picks pages from **the title, summary and tags only** (it does not read the body). When a page you expect is not picked, check its summary and tags first.
 
 ### Export / Report
 
 The **Generate Report** button saves the analysis session and lets you download a `.md` file with embedded graphs. Each section's explanation is exported as **the version on display in the dropdown**.
+
+- **For a Collection** the report holds: the target data and counts, the Overall scatter plots and clustering, the Trend bar charts and word clouds, the Topic charts and scatter plots, each explanation, and the Ask Agent answer on display. Sections not yet run are left out.
+- **For a PageIndex** the report holds: the page tree (ID, title and summary by category), the Page Sensitivity question and picked pages, and the Ask Agent question-and-answer history.
+- Images are embedded in the `.md`, so a single file carries everything (and the file grows accordingly).
+- The same content is also kept as `report.md` in the saved analysis session's folder.
 
 ### Session management
 
@@ -3364,6 +3439,10 @@ The **Generate Report** button saves the analysis session and lets you download 
 | Storage destination | `user/common/analytics/knowledge_explorer/analyticsYYYYMMDD_HHMMSS/` |
 | State saving | Full state saved in pickle format |
 | Loading | Restored by selecting from the session list in the sidebar |
+
+- An analysis session is saved only when you press **Generate Report**. The folder holds `meta.json` (the target data and creation time), `state.pkl` (the whole screen state) and `report.md`.
+- The sidebar lists the 10 most recent, newest first, as "creation date + target data". Pressing one brings back the results and explanations as saved, without rerunning the analysis (and without calling the LLM). You do not need to select the data source again.
+- They cannot be deleted from the screen; delete the folder when you no longer need one.
 
 ---
 
@@ -3488,10 +3567,21 @@ De-duplicated by session_id with PG winning. Between live folders and ZIPs it is
 
 ### Tab 1: Overview
 
-- Sessions / Turns / Users / Total chars / Avg turns per session
-- Data period (first_ts – last_ts)
-- Monthly activity bar chart
-- Top Users table
+Pick an agent (one with chat history; the default is the agent selected in the sidebar) and a period (by date; the default is from one year ago to today) and press **Run analysis** to get two tabs, Overview and Knowledge / Book Utilization. Overview shows how much the agent was used, with these items.
+
+| Item | How it is counted |
+|---|---|
+| Sessions | Sessions that contain an answer by the agent |
+| Turns | Answers by the agent. When a chain or parallel personas give several answers to one input, each answer counts |
+| Users | Users (`user_id`) who used the agent |
+| Total chars | Characters of the inputs and answers combined |
+| Avg turns / session | Turns ÷ Sessions (one decimal place) |
+| Period (data) | Dates of the first and last answer actually found (not the period you set) |
+| Monthly activity | Bar chart of answers per month |
+| Top users | The 20 users with the most answers |
+
+- Deleted (`flg = 'N'`) answers are counted too.
+- Dates and months are cut on the time stored in the history. That is the server's local clock (UTC by default in Docker), so the first hours of a month in Japan time fall into the previous month.
 
 ### Tab 2: Knowledge / Book Utilization
 
@@ -3513,9 +3603,9 @@ The Knowledge Utility scatter's **background dots** ("all chunks") are now scope
 
 **All-DB score summary (top of the expander)**: A single row of scores across every RAG in the KNOWLEDGE + BOOK declaration order:
 - **Vector**: the existing `similarity_utility` (`similarity_Q - similarity_A` family)
-- **Graph**: the ③ combined score below (`node_recall + edge_recall`, N/A counted as 0)
+- **Graph**: the relation utilization from **Relation utility** below (the share of the injected, judgeable relations the answer used). N/A for turns analysed before relation utility existed and for turns with no judgeable relation
 
-**`{title}_KUtilRanking.txt` is Vector-only**: The ranking file written by `analytics_knowledge` (also reused by Insight Analytics) drops rows where `DB=Graph` because Graph refs have hardcoded `similarity_Q/A = 0` — mixing them in would fill the top of the "lowest similarity" ranking with zeros. Filtered at [DigiM_VAnalytics.py:496-502](DigiM_VAnalytics.py#L496-L502). Graph coverage is tracked separately via the Recall scores above.
+**`{title}_KUtilRanking.txt` is Vector-only**: The ranking file written by `analytics_knowledge` (also reused by Insight Analytics) drops rows where `DB=Graph` because Graph refs have hardcoded `similarity_Q/A = 0` — mixing them in would fill the top of the "lowest similarity" ranking with zeros. Filtered at [DigiM_VAnalytics.py:496-502](DigiM_VAnalytics.py#L496-L502). Graph is tracked separately via the Recall and the relation utility below.
 
 **Additional GraphRAG per-turn analysis (when the turn's refs include Graph):** on button click, the button inspects the turn's `knowledge_rag` refs for `'DB': 'Graph'` and, when present, renders a **unified Graph view** inside the same expander:
 
@@ -3541,6 +3631,16 @@ The Knowledge Utility scatter's **background dots** ("all chunks") are now scope
 ---
 
 ## Chat tab — other features
+
+Besides asking questions and reading answers, the chat screen has features for checking why an answer came out the way it did, and aids for carrying on. This chapter covers:
+
+- **Detail Information** — under each turn; check what was passed to the LLM, the tokens and the SKILLs used
+- **Session Summary** — keep summarizing the session's state in a format the user defines, and put it into the next turn's prompt
+- **Compare Agent exclusion** — rerun the same question with particular Knowledge / Books left out and compare how the answer changes
+- **Draft input mode** — write the next message while a turn is running and send it when it finishes
+- **Activate Sessions** — bring hidden sessions back to the sidebar
+
+How much an answer used its knowledge (Knowledge Utility in Analytics Results) is described in "Integration with Chat tab Analytics Results" in the Performance Explorer chapter, and running and scoring a batch of questions in the next chapter, "Batch Test".
 
 ### Detail Information tabs
 
@@ -3844,11 +3944,57 @@ Scores 7 personality theories at once: Big Five / Schwartz Value Theory / Self-D
 
 Drop a `<name>/main.py` under `user/common/evaluation/` that defines the `Plugin` class — the picker auto-discovers it on next page load. No restart, no registration step. Existing PersonalEvaluation / AnimalFortune are reference implementations.
 
+The smallest form looks like this (an example that only averages the first column of the uploaded xlsx).
+
+```python
+from pathlib import Path
+import pandas as pd
+import streamlit as st
+
+_DIR = Path(__file__).parent
+
+class Plugin:
+    name         = "MyEvaluation"
+    display_name = "My Evaluation"
+    description  = "Fill in the template, upload it, then run the analysis."
+
+    @staticmethod
+    def sample_path():
+        return str(_DIR / "MyEvaluationTemplate.xlsx")
+
+    @staticmethod
+    def run(input_path):
+        df = pd.read_excel(input_path)
+        return {"rows": len(df), "mean": float(df.iloc[:, 0].mean())}
+
+    @staticmethod
+    def render(result):
+        st.metric("Rows", result["rows"])
+        st.metric("Mean", f"{result['mean']:.2f}")
+
+    @staticmethod
+    def report_md(result):
+        return f"# My Evaluation\n\n- Rows: {result['rows']}\n- Mean: {result['mean']:.2f}\n"
+```
+
+- Folders whose name starts with `_` or `.`, and folders without `main.py`, are not read. A plugin whose `main.py` raises while loading is logged as a warning and left out of the list (other plugins are unaffected).
+- Put the input template in the plugin folder and return it from `sample_path()` to hand it out via **Download template (.xlsx)**. Uploads are `.xlsx`; `run()` receives the path of the copy saved in the temp folder.
+- What `run()` returns is pickled (`state.pkl`) into `user/common/analytics/evaluation/` on Generate Report. Return dicts, lists, numbers and strings, and build charts inside `render()`.
+- The LLM critique is written from the text of `report_md()`; put any number you want the critique to mention into `report_md()`.
+- To add category selection, a dedicated agent or LLM-structured analysis, use the "Optional plugin hooks" above.
+
 ---
 
 ## API Reference
 
 When FastAPI is launched, you can execute the agent via REST API. It also supports calls from external services such as LINE / Slack.
+
+- **Launch** — `./startup.sh` starts it together with the WebUI, under gunicorn (2 workers) on port 8899 (log: `/var/log/digim_api.log`). To try it on its own, `python DigiM_API.py` listens on `API_PORT` from `system.env` (one process).
+- **Check** — it is up when `GET /health` returns `{"status": "ok"}`. Open `http://<host>:8899/docs` for FastAPI's standard page, where you can see each endpoint's input and output and try it.
+- **Execution path** — `/run` and `/run_async` go through the same processing as the WebUI chat. The same agent with the same settings behaves the same, and sessions are created in the same store.
+- **Long runs** — the synchronous `/run` does not return until the answer is finished (gunicorn's timeout is 600 seconds). When a run may take long, take a `job_id` from `/run_async` and check `/jobs/{job_id}`.
+- **Authentication** — this API has none (only `/admin/history/*` requires `HISTORY_ARCHIVE_API_TOKEN`), and CORS allows every origin. When publishing it, put authentication in front (Nginx or similar) and narrow who can reach it.
+- Operations that rewrite turns of a running (LOCKED) session (delete, Memory Off, rename) return `409`.
 
 ### Endpoint list
 

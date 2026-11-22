@@ -99,10 +99,36 @@ Digital MATSUMOTO lab合同会社
 
 ## 参考ドキュメント
 
+本プログラムの考え方と、この README より詳しい構築・作成の手順は、次のドキュメントにまとめています。
+
 - [概要とアーキテクチャの説明](docs/Overview_of_DigitalMATSUMOTO.pdf)
 - [機能一覧（概念レベル）](docs/FEATURE_LIST.md)
+- [ナレッジグラフの書き方ガイド](docs/KNOWLEDGE_GRAPH_GUIDE.md) — グラフRAG に入れるグラフを、欲しい知識が検索で引ける形に書くための指針
+- [ナレッジグラフ作成スキル](docs/SKILL_KNOWLEDGE_GRAPH.md) — 文章や表から、グラフRAG にそのまま取り込める JSON（三つ組とノードの属性）を LLM に作らせるためのスキル定義
+- [NGINX セットアップ手順](docs/SETUP_NGINX.md) — コンテナを HTTPS（Let's Encrypt）で外部に公開するためのリバースプロキシの設定
+- [PostgreSQL セットアップ手順（Docker環境）](docs/SETUP_POSTGRESQL.md) / [Azure PostgreSQL セットアップ手順](docs/SETUP_POSTGRESQL_AZURE.md) — 会話履歴や分析に使うデータベースをゼロから作る手順
+- [閉域ネットワーク（Azure）への Docker イメージ移行手順](docs/SETUP_OFFLINE_DOCKER.md) — pip / Git / apt が使えない環境へ、ビルド済みのイメージを持ち込む手順
+
+スキル定義以外には英語版（`*.en.md`）があります。
 
 ## アーキテクチャ概要
+
+この章では、本プログラムが何のために作られているか（概念モデル）と、それをどの部品で実現しているか（技術構成）を説明します。各モジュールの役割は次の「主要モジュール」、ファイルの置き場所は「ディレクトリ構造」を参照してください。
+
+**1ターンの処理の流れ**（WebUI のチャットと API の `/run` は同じ経路を通ります）:
+
+1. **受付** — セッションをロックし、同じセッションでの二重実行を防ぎます。
+2. **Thinking**（有効なとき）— 質問を分析し、使うプラクティス（Habit）・Book・Web 検索・SKILL などの実行設定を決めます。
+3. **BEFORE の SKILL** — 回答の前に動くツールです。Web 検索結果などを参考情報として入力に差し込みます。
+4. **プラクティスのチェーン** — プラクティスに書かれたステップを順に実行します。LLM のステップでは次のことを行います。
+   - Web 検索（有効なとき）、RAG クエリ生成とメタ検索（並列）、知識の検索（Knowledge / Book。Vector・Graph・PageIndex）
+   - プロンプトの組み立て。セッションサマリー → 対話相手についての情報（ユーザーメモリ） → 知識 → プロンプトテンプレート → ユーザー入力 → シチュエーション の順に並べます。人格はシステムプロンプト、過去の会話はメモリとして渡します
+   - メイン LLM の実行と、引用付与（Citation Injection）
+   - 履歴への保存。会話ダイジェストはバックグラウンドで作り、PostgreSQL が設定されていれば分析ミラーへも書き出します
+5. **AFTER の SKILL** — 回答の後に動くツールです（翻訳・感情スコアなど）。結果は本文とは別に保存し、表示するときに連結します。
+6. **ロックの解除** — 最後のステップの保存が終わったところでセッションを解放します。
+
+各ターンで LLM に渡した入力・参照した知識・トークンは、チャットの **Detail Information** と **Analytics Results** で確かめられます。
 
 ### 概念モデル：Original / AI / User の三者循環
 
@@ -217,10 +243,31 @@ DigitalMATSUMOTO/
 
 ## 環境構築・インストレーション
 
+Docker のコンテナの中で動かします。手順 1〜6 で、ブラウザから WebUI を使えるところまで進みます。7 と 8 は必要な環境でだけ行います。
+
+| 手順 | 内容 | 必要な場面 |
+|---|---|---|
+| 前提条件 | Docker と LLM の API キー | 必須 |
+| 1〜3 | リポジトリの取得、イメージのビルド、コンテナの起動 | 必須 |
+| 4 | 設定ファイル（`system.env` / `setting.yaml` / `startup.sh`）の作成 | 必須。イメージには入っていません |
+| 5〜6 | アプリケーションの起動と動作確認 | 必須 |
+| 7 | Nginx リバースプロキシ | HTTPS・独自ドメインで公開するとき |
+| 8 | 閉域ネットワーク（Azure）への構築 | インターネットに出られない環境 |
+
+起動すると、WebUI（Streamlit）がポート 8501、API（FastAPI）がポート 8899 で待ち受けます。エージェント・RAG・マスタなどの中身は、次章「セットアップガイド」で設定します。
+
 ### 前提条件
 
 - Docker がインストール済みであること
 - いずれかのLLM APIキーを取得済みであること（OpenAI / Google Gemini / Anthropic Claude / Grok）
+- 知識のベクトル検索（RAG）・会話メモリの類似度・分析で使う埋め込みは、OpenAI の埋め込みモデル（`system.env` の `EMBEDDING_MODEL`、既定 `text-embedding-3-large`）で作ります。OpenAI 以外の LLM を使う場合も、埋め込み用に OpenAI か Azure OpenAI（`EMBED_PROVIDER="azure"`）のキーを用意します
+
+次のものは、使う機能に応じて用意します（無くても起動します）。
+
+- Web 検索の API キー — 回答に Web の情報を足す場合（「Web検索の設定」を参照）
+- PostgreSQL — 会話履歴やマスタをデータベースに置く場合、分析ミラーを使う場合（[docs/SETUP_POSTGRESQL.md](docs/SETUP_POSTGRESQL.md)）
+- Notion のトークン — Notion を RAG の取り込み元やフィードバックの保存先にする場合
+- ポート 8501（WebUI）と 8899（API）が空いていること。変えるときは「3. コンテナの起動」の `-p` で変えます
 
 ### 1. リポジトリの取得
 
@@ -561,6 +608,23 @@ pip / Git / apt が使えない閉域ネットワーク下の Azure 環境へ構
 ---
 
 ## セットアップガイド
+
+前章で起動した環境に、エージェントとその知識を設定していきます。同梱のサンプル（`sample_*.json`、`agent_10Sample.json` など）のままでも動くので、まず動かしてから必要な節を読んで変えていくのが近道です。節は、エージェントを動かすのに要るもの（マスタ・履歴の保存先・知識・エージェント本体・処理の流れ）、回答を補う機能、運用の順に並んでいます。
+
+| 節 | 何を決めるか |
+|---|---|
+| マスターデータの設定 | ログインユーザーと権限、RAG の一覧、プロンプトテンプレートなど `user/common/mst/` のマスタ。JSON か PostgreSQL に置きます |
+| 会話履歴の保存バックエンド | 会話履歴の保存先（JSON / PostgreSQL / CosmosDB）と、分析ミラー・履歴の退避 |
+| RAGデータの設定 | エージェントに持たせる知識（Vector / Graph / PageIndex）の準備と取り込み |
+| エージェントの設定 | 人格・使う LLM・知識・Habit・SKILL などを1つの JSON に書く |
+| プラクティスの設定 | 1ターンの中で LLM やツールをどの順に呼ぶか（チェーン） |
+| Web検索の設定 | 回答に Web の情報を足すときの検索エンジンと、注入のしかた |
+| ツールプラグインシステム | LLM 以外の動作（SKILL / Tool / スラッシュコマンド）の追加 |
+| 引用付与 | 回答の文末に参照元の `[N]` と References を付ける追加の処理 |
+| URL自動取得 | 入力に含まれる URL の本文を取得して添付ファイルにする |
+| ユーザーメモリ | 対話相手の特徴・関心・価値観をセッションを越えて覚える |
+| バックグラウンドジョブの管理 | RAG 更新やダイジェスト生成など、実行中のジョブの確認と停止 |
+| 起動方法 | WebUI・API・ベンチマークの起動コマンド |
 
 ### マスターデータの設定
 
@@ -3409,12 +3473,23 @@ Knowledge Explorerは、RAGデータの分析画面です。サイドバーの�
 
 ### PageIndex
 
-- **ツリー構造表示**: ページインデックスの階層をツリー形式で可視化
-- **ページ感度分析**: LLMによるページ選択シミュレーション
+データソースで **PageIndex** を選ぶと、Book（ページ単位の文書）を目次から確かめる専用の画面になります。ベクトルを持たないので、散布図やクラスターの代わりに、ページの木の表示とページ選択のシミュレーションがあります。画面は上から次の順に並びます。
+
+- **Page Tree / Page Content** — 左にカテゴリーごとのページの木、右に選んだページの本文を表示します。本文の上にはカテゴリー・タイムスタンプ・タグが出ます。
+- **Data List** — 全ページの ID・タイトル・サマリー・タグ・カテゴリーの一覧です。
+- **Page Sensitivity** — 質問文と選ぶページの上限（Max Pages。1〜10、既定 5）を入れて **Analyze** を押すと、チャットで PageIndex を検索するときの既定のエージェント（`agent_55PageIndexSearch.json`）がページを選びます。選ばれたページは木に `▶` が付き、下に一覧が出ます。Book の `SUPPORT_AGENT` で別のエージェントにしている場合は、チャットでの選ばれ方と違うことがあります。
+- **Ask Agent** — ページの一覧（ID・タイトル・カテゴリー・サマリー）と、実行していれば Page Sensitivity の結果を文脈にして、エージェントに質問できます。
+
+LLM はページの**タイトル・サマリー・タグだけ**を見てページを選びます（本文は読みません）。引かれてほしいページが選ばれないときは、まずサマリーとタグを見直してください。
 
 ### エクスポート・レポート
 
 **Generate Report** ボタンで分析セッションを保存し、グラフ埋め込みの `.md` ファイルをダウンロードできます。各セクションの解説は、**ドロップダウンで表示中のバージョン**がそのまま出力されます。
+
+- **Collection の場合**に入るもの: 対象データと件数、Overall の散布図とクラスタリング、Trend の棒グラフとワードクラウド、Topic のグラフと散布図、それぞれの解説、表示中の Ask Agent の回答。まだ実行していないセクションは入りません。
+- **PageIndex の場合**に入るもの: ページの木（カテゴリーごとの ID・タイトル・サマリー）、Page Sensitivity の質問と選ばれたページ、Ask Agent の質問と回答の履歴。
+- 画像は `.md` の中に埋め込むので、ファイル1つで持ち運べます（そのぶんファイルは大きくなります）。
+- 同じ内容は、保存した分析セッションのフォルダにも `report.md` として残ります。
 
 ### セッション管理
 
@@ -3423,6 +3498,10 @@ Knowledge Explorerは、RAGデータの分析画面です。サイドバーの�
 | 保存先 | `user/common/analytics/knowledge_explorer/analyticsYYYYMMDD_HHMMSS/` |
 | 状態保存 | pickle形式で全状態を保存 |
 | 読み込み | サイドバーのセッション一覧から選択して復元 |
+
+- 分析セッションが保存されるのは **Generate Report** を押したときだけです。フォルダには `meta.json`（対象のデータと作成日時）・`state.pkl`（画面の状態一式）・`report.md` が入ります。
+- サイドバーには、新しい順に最近の10件が「作成日 対象データ」の形で並びます。押すと、分析をやり直さずに（LLM も呼ばずに）保存した時点の結果と解説に戻ります。データソースを選び直す必要はありません。
+- 画面からは削除できません。要らなくなったものはフォルダごと消してください。
 
 ---
 
@@ -3547,10 +3626,21 @@ session_id でユニオン de-dup (PG 優先)。ライブと ZIP の間はター
 
 ### Tab 1: Overview
 
-- メトリック: Sessions / Turns / Users / Total chars / Avg turns/session
-- データ期間 (first_ts – last_ts)
-- 月別アクティビティ棒グラフ
-- Top Users テーブル
+エージェント（会話履歴のあるもの。既定はサイドバーで選んでいるエージェント）と期間（日付単位。既定は1年前から今日まで）を選んで **Run analysis** を押すと、Overview と Knowledge / Book Utilization の2つのタブが出ます。Overview は、そのエージェントがどれだけ使われたかの規模を見るタブで、次の項目を表示します。
+
+| 項目 | 数え方 |
+|---|---|
+| Sessions | そのエージェントの回答があるセッションの数 |
+| Turns | そのエージェントの回答の数。チェーンやペルソナ並列で1つの入力に複数回答したときは、回答の数だけ数えます |
+| Users | そのエージェントを使ったユーザー（`user_id`）の数 |
+| Total chars | 入力と回答の文字数の合計 |
+| Avg turns / session | Turns ÷ Sessions（小数1桁） |
+| Period (data) | 実際に回答があった最初と最後の日付（指定した期間ではありません） |
+| Monthly activity | 月ごとの回答数の棒グラフ |
+| Top users | 回答数の多いユーザーの上位20人 |
+
+- 削除した（`flg = 'N'`）回答も数えます。
+- 日付と月は、履歴に保存した時刻のまま区切ります。保存時刻はサーバーのローカル時計（Docker の既定は UTC）なので、日本時間の月初の数時間分は前の月に入ります。
 
 ### Tab 2: Knowledge / Book Utilization
 
@@ -3572,9 +3662,9 @@ Knowledge Utility 散布図の **「全体集合」** ドット (背景の灰色
 
 **全DBスコアサマリ（expander 冒頭）**: Vector / Graph の両方について、KNOWLEDGE + BOOK の宣言順に 1 行で総括:
 - **Vector**: 既存の `similarity_utility` (`similarity_Q - similarity_A` 系のスコア)
-- **Graph**: 後述の **③ 統合スコア** (`node_recall + edge_recall`、N/A は 0 換算)
+- **Graph**: 後述の **関係ごとの活用度** の活用率（判定できた注入関係のうち、回答に使ったものの割合）。関係ごとの活用度が入る前に分析したターンと、判定できる関係が無いターンは N/A
 
-**`{title}_KUtilRanking.txt` は Vector-only**: `analytics_knowledge` が書き出すランキングファイル（Insight Analytics でも同じ関数を使用）は、`DB=Graph` の行を除外した Vector 参照だけを扱います。Graph は `similarity_Q/A` を持たない（ハードコード0）ため混ぜるとランキング先頭がゼロで埋まるため、[DigiM_VAnalytics.py:496-502](DigiM_VAnalytics.py#L496-L502) でフィルタしています。Graph のカバレッジは上記の Recall スコアで別トラックとして評価してください。
+**`{title}_KUtilRanking.txt` は Vector-only**: `analytics_knowledge` が書き出すランキングファイル（Insight Analytics でも同じ関数を使用）は、`DB=Graph` の行を除外した Vector 参照だけを扱います。Graph は `similarity_Q/A` を持たない（ハードコード0）ため混ぜるとランキング先頭がゼロで埋まるため、[DigiM_VAnalytics.py:496-502](DigiM_VAnalytics.py#L496-L502) でフィルタしています。Graph は下記の Recall と関係ごとの活用度で別トラックとして評価してください。
 
 **Graph refs が含まれる場合の追加表示（ターン依存の GraphRAG 分析）：** ボタン押下時に、そのターンの `knowledge_rag` refs から `'DB': 'Graph'` の refs を検出すると、Vector 用の散布図に加えて **Graph 用の統合ビュー**を同じ expander 内に描画:
 
@@ -3600,6 +3690,16 @@ Knowledge Utility 散布図の **「全体集合」** ドット (背景の灰色
 ---
 
 ## Chat タブのその他の機能
+
+チャット画面には、質問して回答を読むほかに、回答がなぜそうなったかを確かめる機能と、続けて使うための補助の機能があります。この章では次のものを説明します。
+
+- **Detail Information** — 各ターンの下にあり、LLM に渡した入力・トークン・使った SKILL を確かめる
+- **セッションサマリー** — 利用者が決めた書式でセッションの状態をまとめ続け、次のターンのプロンプトに入れる
+- **Compare Agent の除外** — 特定の Knowledge / Book を外して同じ質問をやり直し、回答の変化を比べる
+- **下書きモード** — 実行中でも次のメッセージを書いておき、終わってから送る
+- **Activate Sessions** — 非表示にしたセッションをサイドバーに戻す
+
+回答が知識をどれだけ使ったかの分析（Analytics Results の Knowledge Utility）は「Performance Explorer」章の「Chat の Analytics Results との連携」で、質問をまとめて流して評価する機能は次章「Batch Test」で説明しています。
 
 ### Detail Information タブ構成
 
@@ -3903,11 +4003,57 @@ LLM 講評は汎用ヘルパー `DigiM_Evaluation.llm_evaluate()` が `report_md
 
 `user/common/evaluation/<新規名>/main.py` に `Plugin` クラスを実装するだけで、サイドバーの Evaluation メニューに自動的にプラグインが現れます (再起動不要)。既存の PersonalEvaluation / AnimalFortune (動物占い) が実装参考。
 
+最小の形は次のとおりです（アップロードした xlsx の1列目の平均を出すだけの例）。
+
+```python
+from pathlib import Path
+import pandas as pd
+import streamlit as st
+
+_DIR = Path(__file__).parent
+
+class Plugin:
+    name         = "MyEvaluation"
+    display_name = "My Evaluation"
+    description  = "Fill in the template, upload it, then run the analysis."
+
+    @staticmethod
+    def sample_path():
+        return str(_DIR / "MyEvaluationTemplate.xlsx")
+
+    @staticmethod
+    def run(input_path):
+        df = pd.read_excel(input_path)
+        return {"rows": len(df), "mean": float(df.iloc[:, 0].mean())}
+
+    @staticmethod
+    def render(result):
+        st.metric("Rows", result["rows"])
+        st.metric("Mean", f"{result['mean']:.2f}")
+
+    @staticmethod
+    def report_md(result):
+        return f"# My Evaluation\n\n- Rows: {result['rows']}\n- Mean: {result['mean']:.2f}\n"
+```
+
+- フォルダ名が `_` か `.` で始まるものと、`main.py` の無いものは読みません。`main.py` の読み込みで例外が出たプラグインは、ログに警告を出して一覧から外れます（ほかのプラグインには影響しません）。
+- 入力のテンプレートはプラグインのフォルダに置き、`sample_path()` で返すと **Download template (.xlsx)** で配れます。アップロードできるのは `.xlsx` で、`run()` には一時フォルダに保存したファイルのパスが渡ります。
+- `run()` の戻り値は、Generate Report のときに `user/common/analytics/evaluation/` へ pickle（`state.pkl`）で保存されます。dict・list・数値・文字列で返し、グラフなどは `render()` の中で作ってください。
+- LLM の講評は `report_md()` の文章をもとに作られます。講評で触れてほしい数値は `report_md()` に書いておきます。
+- カテゴリーの選択・専用エージェント・LLM による構造化分析を足すときは、上の「プラグイン任意フック」を使います。
+
 ---
 
 ## API リファレンス
 
 FastAPI を起動すると、REST API 経由でエージェントを実行できます。LINE・Slack 等の外部サービスからの呼び出しにも対応しています。
+
+- **起動** — `./startup.sh` が WebUI と一緒に、gunicorn（ワーカー2つ）でポート 8899 に起動します（ログは `/var/log/digim_api.log`）。単独で試すときは `python DigiM_API.py` で、`system.env` の `API_PORT` で待ち受けます（プロセス1つ）。
+- **動作確認** — `GET /health` が `{"status": "ok"}` を返せば起動しています。`http://<ホスト>:8899/docs` を開くと FastAPI の標準の画面で、各エンドポイントの入出力を確かめて試せます。
+- **実行の経路** — `/run` と `/run_async` は WebUI のチャットと同じ処理を通ります。同じエージェント・同じ設定なら同じ動きになり、セッションも同じ保存先に作られます。
+- **時間のかかる実行** — 同期の `/run` は回答が終わるまで返りません（gunicorn のタイムアウトは600秒）。長くなりそうなときは `/run_async` で `job_id` を受け取り、`/jobs/{job_id}` で状態を確かめます。
+- **認証** — この API には認証がありません（`/admin/history/*` だけは `HISTORY_ARCHIVE_API_TOKEN` が必要です）。CORS もすべての送信元を許しています。外部に公開するときは Nginx などの前段で認証をかけ、届く範囲を絞ってください。
+- 実行中（LOCKED）のセッションのターンを書き換える操作（削除・Memory Off・改名）は `409` を返します。
 
 ### エンドポイント一覧
 

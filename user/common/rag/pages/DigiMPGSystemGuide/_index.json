@@ -20,7 +20,7 @@
       "id": "2",
       "title": "本プログラム開発においてこだわっていること",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "本プログラムの開発方針。作業効率化ではなく、人間の知識をAIが再現できるかが主目的。知識の貢献を観察できること、自律化ではなくヒト自身の成長、特定のLLMに依存しないこと、コンテキストデザイン、LangChain等を使わずLLMのAPIを直接呼ぶこと、個人の環境で動くことを重視している。",
       "tags": [
         "本プログラム開発においてこだわっていること"
       ],
@@ -31,10 +31,14 @@
       "id": "3",
       "title": "参考ドキュメント",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "README より詳しいドキュメントの一覧。概要とアーキテクチャのPDF、機能一覧、ナレッジグラフの書き方ガイドと作成スキル、NGINX・PostgreSQL（Docker / Azure）・閉域ネットワーク（Azure）のセットアップ手順。",
       "tags": [
-        "Overview_of_DigitalMATSUMOTO",
-        "FEATURE_LIST"
+        "docs",
+        "FEATURE_LIST",
+        "KNOWLEDGE_GRAPH_GUIDE",
+        "SETUP_NGINX",
+        "SETUP_POSTGRESQL",
+        "SETUP_OFFLINE_DOCKER"
       ],
       "category": "参考ドキュメント",
       "sort_order": 3
@@ -43,9 +47,14 @@
       "id": "4",
       "title": "アーキテクチャ概要",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "アーキテクチャ章の入口。概念モデルと技術構成の案内と、1ターンの処理の流れ（ロック → Thinking → BEFORE の SKILL → プラクティスのチェーン（Web検索・RAG検索・プロンプトの組み立て・メインLLM・引用付与・保存）→ AFTER の SKILL → ロック解除）、プロンプトに並べる順番。",
       "tags": [
-        "アーキテクチャ概要"
+        "処理の流れ",
+        "Thinking",
+        "SKILL",
+        "プラクティス",
+        "プロンプト",
+        "RAG"
       ],
       "category": "アーキテクチャ概要",
       "sort_order": 4
@@ -54,7 +63,7 @@
       "id": "5",
       "title": "主要モジュール",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "主要モジュールの一覧と役割。実行エンジン DigiM_Execute、セッションと履歴の保存（DigiM_Session / DigiM_SessionStore / DigiM_HistoryArchive）、マスタ、コンテキストとRAG、LLMの抽象化、ツール、API、グラフRAG、分析と各 Explorer、ユーザーメモリ、スケジューラなど。",
       "tags": [
         "DigiM_Execute",
         "DigiM_Session",
@@ -86,9 +95,14 @@
       "id": "7",
       "title": "環境構築・インストレーション",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "環境構築の章の入口。Dockerでの構築手順（前提条件、リポジトリの取得、イメージのビルド、コンテナの起動、設定ファイルの作成、起動、動作確認、Nginx、閉域ネットワーク）の全体像と、必須・任意の区別、WebUI（8501）と API（8899）のポート。",
       "tags": [
-        "環境構築・インストレーション"
+        "Docker",
+        "インストール",
+        "構築手順",
+        "WebUI",
+        "API",
+        "ポート"
       ],
       "category": "環境構築・インストレーション",
       "sort_order": 7
@@ -97,9 +111,14 @@
       "id": "8",
       "title": "セットアップガイド",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "セットアップガイドの章の入口。サンプルのままでも動くことと、各節（マスタ、会話履歴の保存先、RAG、エージェント、プラクティス、Web検索、ツールプラグイン、引用付与、URL自動取得、ユーザーメモリ、バックグラウンドジョブ、起動方法）で何を決めるかの一覧。",
       "tags": [
-        "セットアップガイド"
+        "セットアップ",
+        "マスタ",
+        "RAG",
+        "エージェント",
+        "プラクティス",
+        "ユーザーメモリ"
       ],
       "category": "セットアップガイド",
       "sort_order": 8
@@ -138,7 +157,7 @@
     },
     {
       "id": "11",
-      "title": "Agent Performance Explorer (APE)",
+      "title": "Performance Explorer",
       "timestamp": "2026-11-22",
       "summary": "User Memory Explorer のエージェント版。サイドバーの **Agent Performance Explorer** から、特定エージェントの累積パフォーマンスを横断分析します。バックエンドは `DigiM_AgentPerformanceExplorer.py`。`Allowed[\"Agent Performance Explorer\"]` が `true` のユーザーのみ利用可。",
       "tags": [
@@ -149,16 +168,21 @@
         "User",
         "Memory"
       ],
-      "category": "Agent Performance Explorer (APE)",
+      "category": "Performance Explorer",
       "sort_order": 11
     },
     {
       "id": "12",
       "title": "Chat タブのその他の機能",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Chat タブのその他の機能の章の入口。Detail Information、セッションサマリー、Compare Agent の Knowledge / Book 除外、下書きモード、Activate Sessions の案内と、Knowledge Utility・Batch Test の説明の場所。",
       "tags": [
-        "Chat"
+        "Chat",
+        "Detail Information",
+        "セッションサマリー",
+        "Compare Agent",
+        "下書きモード",
+        "Activate Sessions"
       ],
       "category": "Chat タブのその他の機能",
       "sort_order": 12
@@ -196,13 +220,14 @@
       "id": "15",
       "title": "API リファレンス",
       "timestamp": "2026-11-22",
-      "summary": "FastAPI を起動すると、REST API 経由でエージェントを実行できます。LINE・Slack 等の外部サービスからの呼び出しにも対応しています。",
+      "summary": "API の概要。startup.sh で gunicorn によりポート 8899 で起動、/health と /docs での確認、WebUI のチャットと同じ実行経路、長い実行は /run_async と /jobs、認証が無いので公開するときは前段で認証をかけること、LOCKED 中の書き換えは 409。",
       "tags": [
         "API",
         "FastAPI",
-        "REST",
-        "LINE",
-        "Slack"
+        "gunicorn",
+        "health",
+        "認証",
+        "run_async"
       ],
       "category": "API リファレンス",
       "sort_order": 15
@@ -243,14 +268,14 @@
       "id": "7-1",
       "title": "前提条件",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "構築の前提条件。Docker と LLM の API キーに加え、埋め込み（EMBEDDING_MODEL）用に OpenAI か Azure OpenAI のキーが必要。Web検索の API キー・PostgreSQL・Notion のトークンは使う機能に応じて用意し、ポート 8501 / 8899 を空けておく。",
       "tags": [
         "Docker",
-        "OpenAI",
-        "Google",
-        "Gemini",
-        "Anthropic",
-        "Claude"
+        "APIキー",
+        "埋め込み",
+        "EMBEDDING_MODEL",
+        "PostgreSQL",
+        "Notion"
       ],
       "category": "環境構築・インストレーション",
       "sort_order": 701
@@ -647,9 +672,14 @@
       "id": "9-6",
       "title": "PageIndex",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Knowledge Explorer で PageIndex を選んだときの画面。ページの木と本文、ページの一覧、Page Sensitivity（質問に対して LLM が選ぶページのシミュレーション）、Ask Agent。LLM はタイトル・サマリー・タグだけでページを選ぶ。",
       "tags": [
-        "PageIndex"
+        "PageIndex",
+        "Page Tree",
+        "Page Sensitivity",
+        "ページ選択",
+        "サマリー",
+        "agent_55PageIndexSearch"
       ],
       "category": "Knowledge Explorer",
       "sort_order": 906
@@ -658,10 +688,14 @@
       "id": "9-7",
       "title": "エクスポート・レポート",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Knowledge Explorer の Generate Report。分析セッションを保存し、グラフを埋め込んだ .md をダウンロードする。Collection と PageIndex のそれぞれでレポートに入る内容。",
       "tags": [
-        "Generate",
-        "Report"
+        "Generate Report",
+        "レポート",
+        "Markdown",
+        "エクスポート",
+        "Collection",
+        "PageIndex"
       ],
       "category": "Knowledge Explorer",
       "sort_order": 907
@@ -670,9 +704,14 @@
       "id": "9-8",
       "title": "セッション管理",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Knowledge Explorer の分析セッションの保存と読み込み。Generate Report のときに meta.json・state.pkl・report.md を保存し、サイドバーの最近10件から再計算なしで復元する。削除はフォルダごと。",
       "tags": [
-        "セッション管理"
+        "分析セッション",
+        "保存",
+        "読み込み",
+        "state.pkl",
+        "サイドバー",
+        "Knowledge Explorer"
       ],
       "category": "Knowledge Explorer",
       "sort_order": 908
@@ -690,23 +729,23 @@
         "DB",
         "ZIP"
       ],
-      "category": "Agent Performance Explorer (APE)",
+      "category": "Performance Explorer",
       "sort_order": 1101
     },
     {
       "id": "11-2",
       "title": "Tab 1: Overview",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Performance Explorer の Knowledge map（エージェント1体）の Overview タブ。Sessions・Turns・Users・Total chars・Avg turns/session・データ期間・月別の回答数・上位ユーザーの数え方（削除した回答も含む。日付は保存時刻のまま）。",
       "tags": [
-        "Tab",
         "Overview",
+        "Knowledge map",
         "Sessions",
         "Turns",
-        "Users",
-        "Total"
+        "Monthly activity",
+        "Top users"
       ],
-      "category": "Agent Performance Explorer (APE)",
+      "category": "Performance Explorer",
       "sort_order": 1102
     },
     {
@@ -722,7 +761,7 @@
         "KNOWLEDGE",
         "BOOK"
       ],
-      "category": "Agent Performance Explorer (APE)",
+      "category": "Performance Explorer",
       "sort_order": 1103
     },
     {
@@ -738,7 +777,7 @@
         "Utility",
         "PageIndex"
       ],
-      "category": "Agent Performance Explorer (APE)",
+      "category": "Performance Explorer",
       "sort_order": 1104
     },
     {
@@ -854,7 +893,7 @@
       "id": "13-3",
       "title": "主要機能",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Batch Test の主な機能。Memory No 列での行ごとの履歴制御、Save Digest、Eval only（既存の回答だけを再評価）、Baseline 列の保持、元の Excel の書式を保った出力、マルチペルソナでの実行、進捗表示、過去の結果ファイルの切り替え。",
       "tags": [
         "Memory",
         "Use",
@@ -902,7 +941,7 @@
       "id": "13-6",
       "title": "内部実装メモ",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "Batch Test の内部実装。マルチペルソナ時の MEMORY_SAVE の自動設定、回答の評価 eval_answer_vs_groundtruth（既定の評価エージェントは agent_25CompareTexts）、LLM 評価 critique_batch_results。",
       "tags": [
         "MEMORY_SAVE",
         "True",
@@ -983,6 +1022,8 @@
       "tags": [
         "Plugin",
         "Evaluation",
+        "main.py",
+        "雛形",
         "PersonalEvaluation",
         "AnimalFortune"
       ],
@@ -993,7 +1034,7 @@
       "id": "15-1",
       "title": "エンドポイント一覧",
       "timestamp": "2026-11-22",
-      "summary": "",
+      "summary": "API のエンドポイントの一覧（実行、ジョブ、エージェント、セッションとターンの取得・削除・改名、フィードバック、セッションサマリー、履歴の退避）と、/run_async のジョブの状態・ロック・一時ファイルの扱い。",
       "tags": [
         "POST",
         "JSON",

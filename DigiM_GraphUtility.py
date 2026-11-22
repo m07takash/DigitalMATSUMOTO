@@ -314,7 +314,8 @@ def render_unified_svg(usage, width=880, height=560, font_size=11,
     `show_legend=False` (the default).
 
     `label_mode`:
-      * "all"     — every node/edge label inline (previous default).
+      * "all"     — every node label and every coloured edge label inline
+                    (previous default; grey edges are never named).
       * "colored" — only emphasized (hi/lo/search/missed) nodes and edges
                     carry an inline label; background (unused) nodes stay
                     unlabeled. Good for demos where you want to see WHICH
@@ -381,9 +382,10 @@ def render_unified_svg(usage, width=880, height=560, font_size=11,
                       f'stroke-opacity="{opacity:.2f}">'
                       f'<title>{html.escape(e["relation"])}</title></line>')
         emph_label = ""
-        # Only emphasized tiers have relation labels historically; that stays
-        # true across all modes (bg edges are visual clutter without a name).
-        if tier in ("hi", "lo", "missed") and _keep_label(tier):
+        # Every coloured edge carries its relation name, retrieved-only ones
+        # included: "colored" promises a label on each coloured node AND edge.
+        # Grey edges stay unnamed in every mode — visual clutter at that count.
+        if tier != "bg" and _keep_label(tier):
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             emph_label = (f'<text{label_cls} x="{mx:.0f}" y="{my - 4:.0f}" '
                           f'font-size="{font_size - 2}" fill="{stroke}" '
@@ -979,10 +981,10 @@ def render_unified_png(usage, width=880, height=560, dpi=150,
         x2, y2 = sx(e["source"]) + 0, sy(e["source"]) + 0  # placeholder; overwritten below
         x2, y2 = sx(e["target"]), sy(e["target"])
         ax.plot([x1, x2], [y1, y2], color=stroke, linewidth=w, alpha=opacity, zorder=1 + _tier[tier])
-        # Edge label rules match the SVG side: "all" and "colored" both
-        # emit only for emphasized tiers (bg edges have no readable name);
-        # "hover" mode emits nothing on the static PNG.
-        if label_mode in ("all", "colored") and tier in ("hi", "lo", "missed"):
+        # Edge label rules match the SVG side: "all" and "colored" name every
+        # coloured edge (grey ones stay unnamed); "hover" mode emits nothing
+        # on the static PNG.
+        if label_mode in ("all", "colored") and tier != "bg":
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             ax.text(mx, my + 0.008, e.get("relation", ""),
                     ha="center", va="bottom", fontsize=6, color=stroke,

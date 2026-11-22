@@ -12107,16 +12107,17 @@ def main():
                                                 _gu_result_main = analytics_dict.get("graph_utility") or {}
                                                 # ---- All-DB score summary (top of the expander) ----
                                                 # Vector RAGs: reuse the existing similarity_utility score.
-                                                # Graph RAGs: combined recall = (node recall + edge recall).
+                                                # Graph RAGs: relation utilization (share of the injected,
+                                                # judgeable relations the answer used).
                                                 try:
-                                                    import DigiM_GraphUtility as _dgu_top
                                                     _vec_scores_top = ((analytics_dict.get("knowledge_utility") or {})
                                                                         .get("similarity_utility") or {})
                                                     _gu_scores_top = {}
                                                     for _rn_top, _u_top in _gu_result_main.items():
                                                         if not _u_top or _u_top.get("error"):
                                                             continue
-                                                        _gu_scores_top[_rn_top] = _dgu_top.graph_recall_scores(_u_top)
+                                                        _gu_scores_top[_rn_top] = ((_u_top.get("edge_utility") or {})
+                                                                                   .get("utilization"))
                                                     if _vec_scores_top or _gu_scores_top:
                                                         st.markdown("**Knowledge Utility (all-DB scores)**", unsafe_allow_html=True)
                                                         # Preserve KNOWLEDGE + BOOK declaration order (falls
@@ -12140,8 +12141,9 @@ def main():
                                                         _lines_top = []
                                                         for _kind, _rn, _v in _rows_top:
                                                             if _kind == "Graph":
-                                                                _c = _v.get("combined") if isinstance(_v, dict) else None
-                                                                _s = "N/A" if _c is None else f"{_c:.3f}"
+                                                                # None: analysed before relation utility existed,
+                                                                # or no injected relation could be judged.
+                                                                _s = "N/A" if _v is None else f"{_v:.3f}"
                                                                 _lines_top.append(f"**{_rn}** (Graph): {_s}")
                                                             else:
                                                                 _lines_top.append(f"**{_rn}**: {_v}")
@@ -12199,7 +12201,7 @@ def main():
                                                             index=_gu_label_opts.index(
                                                                 st.session_state.get("gu_label_mode", "hover")),
                                                             key=f"gu_label_mode_sel_{_gu_rag_name}_{k}_{k2}",
-                                                            help="hover: nothing shown; mouse-over to reveal one. colored: label only coloured nodes/edges. all: every label shown. PNG export follows this setting.",
+                                                            help="hover: nothing shown; mouse-over to reveal one. colored: label only coloured nodes/edges. all: every node, plus the coloured edges. PNG export follows this setting.",
                                                         )
                                                         st.session_state["gu_label_mode"] = _gu_label_mode
                                                         st.markdown(
