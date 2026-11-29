@@ -367,7 +367,7 @@ Then edit `system.env`.
 | `LOGIN_AUTH_METHOD` | `JSON` | Login authentication method (older path). `JSON`: uses `USER_MST_FILE` / `RDB`: uses the PostgreSQL `digim_users` table (auto-created on first access). When `setting.yaml` sets `MST_STORE_METHOD=PostgreSQL` that takes precedence and this value is ignored |
 | `HISTORY_ARCHIVE_API_TOKEN` | (unset) | Token that enables the API's `/admin/history/*` endpoints (history backup / purge / restore). Unset means they return 403. Has no effect on the WebUI / CLI / scheduler |
 | `COOKIE_SECRET` | (unset) | Key that signs the login cookie. **Always set a long random value of your own**: unset, a fallback written in the source code signs the cookie, and anyone who knows it can make one for any user. Changing it logs everybody out |
-| `AGENT_PERSONA_SOURCE` | `EXCEL` | Source of Agent Personas. `EXCEL`: xlsx under `user/common/agent/persona_data/` / `RDB`: `digim_agent_personas` table / `BOTH`: merged |
+| `AGENT_PERSONA_SOURCE` | `EXCEL` | Source of Agent Personas. `EXCEL`: xlsx under `user/common/agent/persona_data/` / `RDB`: `digim_agent_personas` table / `NOTION`: the Notion DBs named in the agent's `PERSONA_NOTION_DBS` / `BOTH`: Excel and RDB merged. A comma-separated list such as `NOTION,EXCEL` merges in that order (the earlier source wins for the same persona_id) |
 | `USER_MEMORY_HISTORY_BACKEND` / `NOWADAY_BACKEND` / `PERSONA_BACKEND` | `EXCEL` | Storage backend for each User Memory layer (EXCEL/NOTION/RDB). See "User Memory (Hierarchical User Understanding)" for details |
 | `USER_MEMORY_DEFAULT_LAYERS` | `persona,nowaday,history` | System default enabled layers for User Memory (empty string `""` turns all off) |
 | `USER_MEMORY_AUTO_APPROVE_THRESHOLD` | `0.8` | Threshold for auto-approving Persona items by confidence |
@@ -2490,7 +2490,7 @@ Return values can be generators / 4-tuples / 6-tuples — all are normalised. Ea
 
 #### ORG / Persona (multi-persona parallel execution)
 
-For a single template agent, you can register **multiple personas** in PostgreSQL (`digim_agent_personas`) or Excel (`user/common/agent/persona_data/`), and switch between them via ORG to run them in parallel from the WebUI or a Practice.
+For a single template agent, you can register **multiple personas** in PostgreSQL (`digim_agent_personas`), Excel (`user/common/agent/persona_data/`) or a Notion DB (or several of them), and switch between them via ORG to run them in parallel from the WebUI or a Practice.
 
 **Additional items added to the agent JSON**:
 ```json
@@ -2504,7 +2504,8 @@ For a single template agent, you can register **multiple personas** in PostgreSQ
 ```
 - `ORG`: List of selectable org dicts (one is chosen at execution time by the WebUI / Practice)
 - `PERSONA_FILES`: List of Excel file names to load from under `persona_data/` (if omitted, all xlsx are scanned. Ignored when `PERSONA_SOURCE="RDB"`)
-- `PERSONA_SOURCE`: **Per-agent override of the reference source**. Choose from `"EXCEL"`/`"RDB"`/`"BOTH"`. **If omitted, falls back to the environment variable `AGENT_PERSONA_SOURCE`**
+- `PERSONA_SOURCE`: **Per-agent override of the reference source**. Choose from `"EXCEL"`/`"RDB"`/`"NOTION"`/`"BOTH"`, or a list such as `["NOTION", "EXCEL"]` (the earlier source wins for the same persona_id). **If omitted, falls back to the environment variable `AGENT_PERSONA_SOURCE`**
+- `PERSONA_NOTION_DBS`: List of Notion DBs to read when `PERSONA_SOURCE` includes `NOTION`. Write `notion_db` master key names (a raw DB ID also works)
 
 **Matching**: A match occurs if `persona.org` contains all keys of `agent.ORG` (the one element selected at execution time) with equal values (the agent is a subset of the persona). Example:
 - persona: `{company:"寄稿先エディター陣", dept:"ATLAS日本版"}` (Kei Miyake in `Sample_personas.xlsx`)
@@ -2553,8 +2554,10 @@ In each CHAIN step of a Practice, you can have **only that step** run in paralle
 
 When `chain.PERSONAS = "THINKING"`, [`agent_65PersonaSelector.json`](user/common/agent/agent_65PersonaSelector.json) is called and **up to N** optimal personas are auto-selected based on the user's question:
 - **Candidate pool**: All personas matching the selected ORG (the one chosen in the WebUI)
-- **Upper bound N**: The "Max Personas" input in the WebUI sidebar (default is `MAX_PERSONAS=3` in `setting.yaml`)
-- **Selection logic**: PersonaSelector picks personas whose viewpoints are complementary to one another and to the question. If one is sufficient, only one; out-of-domain personas are excluded
+- **Trigger condition**: Thinking Mode is ON and `Personas` is in Thinking Targets (`"Personas"` in the agent JSON's `THINKING.TARGETS`). Without it, selection is skipped and every persona picked in the UI answers
+- **Upper bound N**: The "Max Personas" input under "Personas:" in the WebUI sidebar. Defaults to the agent's `EXECUTION_DEFAULTS.MAX_PERSONAS` (falling back to the user's `Max Personas` Default, then `MAX_PERSONAS=3` in `setting.yaml`). Not used by `PERSONAS = "WEB_UI"` steps, where every persona picked in the UI runs
+- **Selection logic**: PersonaSelector reads each persona's `purpose` (when to pick it) and `act`, and picks **N personas as a rule** that are strongly related to the question and complement one another. It picks fewer only when fewer than N are related (it does not pad with unrelated personas). With Memory Use ON it also receives the conversation digest, so a follow-up such as "what about that?" is matched to the earlier topic
+- **When only one is picked**: the turn answers as that persona (not as the template agent)
 - **Fallback**: Selection failure / 0 selected -> falls back to the UI multiselect selection
 - **Detail Information**: The selection reasons are recorded in `_THINKING_RESULT.personas_reason`
 
@@ -2571,6 +2574,7 @@ When `chain.PERSONAS = "THINKING"`, [`agent_65PersonaSelector.json`](user/common
 | `template_agent` | str | Linked template (empty means shared across all templates) |
 | `org` | JSON | `{"company":"...", "dept":"..."}` |
 | `company` / `dept` / `name` / `act` | str | For display / logging |
+| `purpose` | str | What PersonaSelector picks by (when to choose this persona). Same idea as `PURPOSE` on HABIT / BOOK. When empty, the head of `character_text` is passed instead |
 | `personality` | JSON | Fully replaces the template's `PERSONALITY` |
 | `habits` | str | `ALL` or `DEFAULT,FRIENDLY` |
 | `knowledge` | str | `ALL` or `Quote,Memo` |
@@ -2578,6 +2582,17 @@ When `chain.PERSONAS = "THINKING"`, [`agent_65PersonaSelector.json`](user/common
 | `character_text` | str | Direct description |
 | `character_file` | str | File name under `character/` |
 | `active` | `Y`/`N` | Logical deletion |
+
+**Notion schema** (one page per persona):
+- Property names are the Excel column names (case-insensitive). Text, title, select, multi-select, checkbox, number, date, URL, ID and formula properties can be read
+- Without a `name` property, the title property (e.g. "Name") is used as `name`
+- An empty `org` is built from `company` / `dept` (no need to type JSON into a cell)
+- `habits` / `knowledge` can be multi-select, or text with `ALL` or comma-separated names
+- With `active` as a checkbox, unchecked pages are excluded (without the property, every page is used)
+- `personality` / `define_code` take JSON, as in Excel
+- **The page body becomes the character profile** (when `character_text` and `character_file` are empty). Headings and lists are passed as Markdown-like text
+- The DB is read at most once per `PERSONA_NOTION_CACHE_SEC` in `setting.yaml` (default 60 seconds), and a page body is re-read only when the page was edited. When Notion cannot be reached, the last successful read is used
+- Share the DB with your Notion integration (the same `NOTION_TOKEN` as the Notion RAG ingestion)
 
 **RDB schema**: See the `digim_agent_personas` section of `docs/SETUP_POSTGRESQL.en.md` for details.
 
@@ -3356,7 +3371,7 @@ Switch between **Collection (VectorDB)** / **Graph** / **PageIndex** via radio b
 
 > **Persona filtering:** When a Persona is selected in the sidebar, that persona's `define_code` is used to narrow chunks according to the **per-DATA `FILTER` (mapping in `DEFINE_CODE.CODES`)** of each KNOWLEDGE entry (same logic as the runtime RAG path `_build_where_limitation`). When multiple personas are selected, results are the **union** (e.g., `user_name in [Reika, Mone]`). If DATA has no `FILTER` or no persona is selected, no narrowing is applied (all chunks).
 
-> **Explanation agent persona:** In Clustering / Trend / Topic explanations, if the selected explanation agent has `PERSONA_FILES`, a **Persona selector (optional / single)** appears and the explanation is generated under that persona (`(none)` skips). Multiple runs are recorded in the history as "Agent · persona / engine" and can be switched in the dropdown.
+> **Explanation agent persona:** In Clustering / Trend / Topic explanations, if the selected explanation agent has `PERSONA_FILES`, `PERSONA_SOURCE` or `PERSONA_NOTION_DBS`, a **Persona selector (optional / single)** appears and the explanation is generated under that persona (`(none)` skips). Multiple runs are recorded in the history as "Agent · persona / engine" and can be switched in the dropdown.
 
 All analyses are fixedly displayed for **Total and per RAG NAME**. Heavy figures (scatter plot, bar chart, word cloud, etc.) are generated and rasterized once at analysis execution time, and are not recomputed on subsequent redraws (operability improvement).
 

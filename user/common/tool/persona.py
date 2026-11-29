@@ -16,10 +16,10 @@ practice_folder_path = _settings.get("PRACTICE_FOLDER", "user/common/practice/")
 
 
 # Phase 7: Select up to N optimal personas based on the question content.
-# Non-uniform signature: (..., candidate_personas, max_personas).
+# Non-uniform signature: (..., candidate_personas, max_personas, context_text).
 # Returns: (selected_persona_ids, reasoning, model_name, prompt_tokens, response_tokens)
 def select_personas(service_info, user_info, session_id, session_name, agent_file,
-                    user_query, candidate_personas, max_personas=3):
+                    user_query, candidate_personas, max_personas=3, context_text=""):
     if not candidate_personas:
         return [], "no candidates", "", 0, 0
     if not agent_file:
@@ -38,21 +38,26 @@ def select_personas(service_info, user_info, session_id, session_name, agent_fil
         prompt_temp_cd = "Persona Selector"
     prompt_template = agent.set_prompt_template(prompt_temp_cd)
 
-    candidates_json = json.dumps([
-        {
-            "id": p.get("persona_id", ""),
-            "name": p.get("name", ""),
-            "act": p.get("act", ""),
-            "character": (p.get("character_text") or "")[:120],
-        }
-        for p in candidate_personas
-    ], ensure_ascii=False, indent=2)
+    # `purpose` is what the selector judges by: a shared `act` and an empty
+    # character_text (the character lives in character_file) left it picking
+    # by name alone.
+    candidates = []
+    for p in candidate_personas:
+        c = {"id": p.get("persona_id", ""), "name": p.get("name", ""), "act": p.get("act", "")}
+        if p.get("purpose"):
+            c["purpose"] = p["purpose"]
+        elif p.get("character_text"):
+            c["character"] = p["character_text"][:120]
+        candidates.append(c)
+    candidates_json = json.dumps(candidates, ensure_ascii=False, indent=2)
 
     prompt_template = (prompt_template
                        .replace("{max_personas}", str(max_personas))
                        .replace("{candidate_personas}", candidates_json))
 
     query = f'{prompt_template}{user_query}'
+    if context_text:
+        query += f"\n\n【これまでの会話の要約】\n{context_text}"
 
     response = ""
     for prompt, response_chunk, completion in agent.generate_response(model_type, query, stream_mode=False):
@@ -96,7 +101,7 @@ dmtr.register_tool(
     description=(
         "Internal orchestration helper — pick up to N personas best matching a question. "
         "Non-uniform signature: (svc, usr, sid, sname, agent_file, user_query, "
-        "candidate_personas, max_personas). NOT safe for SKILL/Thinking dispatch."
+        "candidate_personas, max_personas, context_text). NOT safe for SKILL/Thinking dispatch."
     ),
     schema={"type": "object", "properties": {}, "required": []},
     func=select_personas,

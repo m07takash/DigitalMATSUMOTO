@@ -1,15 +1,18 @@
-"""Storage abstraction for agent personas (both Excel and RDB).
+"""Storage abstraction for agent personas (Excel, RDB and Notion).
 
-Switched by AGENT_PERSONA_SOURCE (default: EXCEL):
-  - "EXCEL": use xlsx files under user/common/agent/persona_data/
-  - "RDB":   use the PostgreSQL `digim_agent_personas` table
-  - "BOTH":  merge Excel + RDB (the same persona_id prefers RDB)
+Switched by the agent's PERSONA_SOURCE, else AGENT_PERSONA_SOURCE (default: EXCEL):
+  - "EXCEL":  use xlsx files under user/common/agent/persona_data/
+  - "RDB":    use the PostgreSQL `digim_agent_personas` table
+  - "NOTION": use the Notion databases named in the agent's PERSONA_NOTION_DBS
+  - "BOTH":   merge Excel + RDB (the same persona_id prefers RDB)
+  - a list such as ["NOTION", "EXCEL"]: merge in that order (earlier wins)
 
-psycopg2 is lazy-imported, so no DB is required for the EXCEL mode.
+psycopg2 and the Notion client are lazy-imported, so neither is required for
+the EXCEL mode.
 
 Excel schema (sheet name: personas, one row per persona):
   persona_id / template_agent / org(JSON) /
-  company / dept / name / act /
+  company / dept / name / act / purpose /
   personality(JSON) / habits(CSV or "ALL") /
   knowledge(CSV or "ALL") / define_code(JSON) /
   character_text / character_file / active(Y|N)
@@ -18,9 +21,12 @@ ORG matching:
   Matches when the persona-side ORG (dict) contains every key of the agent-side
   ORG (dict) with equal values (the agent side is a subset of the persona side).
 """
+import copy
 import json
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -35,7 +41,7 @@ PERSONA_DATA_FOLDER = str(Path(agent_folder_path) / "persona_data") + "/"
 
 _PERSONA_COLUMNS = [
     "persona_id", "template_agent", "org",
-    "company", "dept", "name", "act",
+    "company", "dept", "name", "act", "purpose",
     "personality", "habits", "knowledge", "define_code",
     "character_text", "character_file", "active",
 ]
@@ -160,8 +166,10 @@ CREATE TABLE IF NOT EXISTS digim_agent_personas (
     define_code    JSONB,
     character_text TEXT,
     character_file TEXT,
-    active         CHAR(1) DEFAULT 'Y'
-)
+    active         CHAR(1) DEFAULT 'Y',
+    purpose        TEXT
+);
+ALTER TABLE digim_agent_personas ADD COLUMN IF NOT EXISTS purpose TEXT;
 """
 
 
@@ -198,7 +206,7 @@ def _load_personas_rdb():
             cur.execute("""
                 SELECT persona_id, template_agent, org, company, dept, name, act,
                        personality, habits, knowledge, define_code,
-                       character_text, character_file, active
+                       character_text, character_file, active, purpose
                 FROM digim_agent_personas
                 WHERE active='Y' OR active IS NULL
             """)
@@ -220,6 +228,7 @@ def _load_personas_rdb():
                 "character_text": row[11] or "",
                 "character_file": row[12] or "",
                 "active":         row[13] or "Y",
+                "purpose":        row[14] or "",
             })
         return personas
     finally:
@@ -235,10 +244,10 @@ def _upsert_persona_rdb(persona):
                 INSERT INTO digim_agent_personas
                 (persona_id, template_agent, org, company, dept, name, act,
                  personality, habits, knowledge, define_code,
-                 character_text, character_file, active)
+                 character_text, character_file, active, purpose)
                 VALUES (%s, %s, %s::jsonb, %s, %s, %s, %s,
                         %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
-                        %s, %s, %s)
+                        %s, %s, %s, %s)
                 ON CONFLICT (persona_id) DO UPDATE SET
                     template_agent = EXCLUDED.template_agent,
                     org            = EXCLUDED.org,
@@ -252,7 +261,8 @@ def _upsert_persona_rdb(persona):
                     define_code    = EXCLUDED.define_code,
                     character_text = EXCLUDED.character_text,
                     character_file = EXCLUDED.character_file,
-                    active         = EXCLUDED.active
+                    active         = EXCLUDED.active,
+                    purpose        = EXCLUDED.purpose
             """, (
                 persona.get("persona_id", ""),
                 persona.get("template_agent", ""),
@@ -268,28 +278,221 @@ def _upsert_persona_rdb(persona):
                 persona.get("character_text", ""),
                 persona.get("character_file", ""),
                 persona.get("active", "Y"),
+                persona.get("purpose", ""),
             ))
         conn.commit()
     finally:
         conn.close()
 
 
+# ---------- Notion backend ----------
+# One page per persona. Property names are the column names above (matched
+# case-insensitively); the title property stands in for `name` when there is
+# no `name` property, and the page body for `character_text`.
+# Personas are read on every WebUI rerun (the sidebar lists them), so a
+# database is queried at most once per PERSONA_NOTION_CACHE_SEC and a page
+# body is fetched again only when the page was edited.
+_notion_lock = threading.Lock()
+_notion_db_cache = {}    # db_id -> (fetched_at, personas)
+_notion_body_cache = {}  # page_id -> (last_edited_time, text)
+
+
+def _notion_cache_sec():
+    return _safe_int(system_setting_dict.get("PERSONA_NOTION_CACHE_SEC"), 60)
+
+
+def _notion_db_id(name):
+    try:
+        import DigiM_MstStore as _dmms
+        mst = _dmms.load("notion_db") or {}
+    except Exception:
+        mst = {}
+    return mst.get(name) or name
+
+
+def _notion_prop_text(prop):
+    ptype = (prop or {}).get("type")
+    val = (prop or {}).get(ptype)
+    if ptype in ("title", "rich_text"):
+        # Notion splits long text into several segments; reading only the
+        # first would cut a JSON cell such as personality in half.
+        return "".join(seg.get("plain_text", "") for seg in (val or []))
+    if ptype in ("select", "status"):
+        return (val or {}).get("name", "") if val else ""
+    if ptype == "multi_select":
+        return ",".join(o.get("name", "") for o in (val or []) if o.get("name"))
+    if ptype == "checkbox":
+        return "Y" if val else "N"
+    if ptype == "number":
+        if val is None:
+            return ""
+        return str(int(val)) if float(val).is_integer() else str(val)
+    if ptype == "date":
+        return (val or {}).get("start", "") if val else ""
+    if ptype in ("url", "email", "phone_number"):
+        return val or ""
+    if ptype == "unique_id":
+        if not val:
+            return ""
+        num = val.get("number")
+        return f"{val['prefix']}-{num}" if val.get("prefix") else str(num if num is not None else "")
+    if ptype == "formula":
+        ftype = (val or {}).get("type")
+        fval = (val or {}).get(ftype)
+        if ftype == "boolean":
+            return "Y" if fval else "N"
+        if ftype == "date":
+            return (fval or {}).get("start", "") if fval else ""
+        return "" if fval is None else str(fval)
+    return ""
+
+
+def _notion_query_all(db_id):
+    import requests
+    import DigiM_Notion as _dmn
+    results, cursor = [], None
+    while True:
+        payload = {"page_size": 100}
+        if cursor:
+            payload["start_cursor"] = cursor
+        resp = requests.post(f"https://api.notion.com/v1/databases/{db_id}/query",
+                             headers=_dmn.notion_headers, json=payload, timeout=30)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Notion query failed ({resp.status_code}): {resp.text[:200]}")
+        body = resp.json()
+        results.extend(body.get("results", []))
+        if not body.get("has_more"):
+            return results
+        cursor = body.get("next_cursor")
+
+
+def _notion_page_body(page):
+    page_id = page.get("id", "")
+    edited = page.get("last_edited_time", "")
+    with _notion_lock:
+        hit = _notion_body_cache.get(page_id)
+    if hit and hit[0] == edited:
+        return hit[1]
+    import DigiM_Notion as _dmn
+    text = (_dmn.get_page_body_text(page_id) or "").strip()
+    with _notion_lock:
+        _notion_body_cache[page_id] = (edited, text)
+    return text
+
+
+def _notion_page_to_persona(page):
+    props = page.get("properties") or {}
+    by_name = {str(k).strip().lower(): v for k, v in props.items()}
+    raw = {col: _notion_prop_text(by_name[col]) for col in _PERSONA_COLUMNS if col in by_name}
+    if not raw.get("name"):
+        title = next((v for v in props.values() if (v or {}).get("type") == "title"), None)
+        if title:
+            raw["name"] = _notion_prop_text(title)
+    persona = {col: _parse_cell(col, raw.get(col)) for col in _PERSONA_COLUMNS}
+    # Typing JSON into a Notion cell is error-prone, so company / dept stand in
+    # for an empty org; without an org the persona would match no ORG at all.
+    if not persona["org"] and persona.get("company"):
+        persona["org"] = {"company": persona["company"]}
+        if persona.get("dept"):
+            persona["org"]["dept"] = persona["dept"]
+    # character_file still wins in _apply_persona, so the body is only read
+    # when it would actually be used.
+    if not persona["character_text"] and not persona["character_file"]:
+        persona["character_text"] = _notion_page_body(page)
+    return persona
+
+
+def _load_notion_db(name):
+    db_id = _notion_db_id(name)
+    with _notion_lock:
+        hit = _notion_db_cache.get(db_id)
+    if hit and time.time() - hit[0] < _notion_cache_sec():
+        return copy.deepcopy(hit[1])
+    try:
+        personas = []
+        for page in _notion_query_all(db_id):
+            persona = _notion_page_to_persona(page)
+            if not persona.get("persona_id") or persona.get("active", "Y") == "N":
+                continue
+            personas.append(persona)
+        # Notion returns pages newest first; Excel keeps row order. Sorting by id
+        # keeps the sidebar and the selector's candidate order stable.
+        personas.sort(key=lambda p: str(p["persona_id"]))
+    except Exception as e:
+        # A Notion outage should not empty the persona list mid-session; serve
+        # the last good read when there is one.
+        logger.warning(f"failed to read personas from Notion DB {name}: {e}")
+        return copy.deepcopy(hit[1]) if hit else []
+    with _notion_lock:
+        _notion_db_cache[db_id] = (time.time(), personas)
+    return copy.deepcopy(personas)
+
+
+def _load_personas_notion(notion_dbs):
+    if not notion_dbs:
+        logger.warning("persona source NOTION has no PERSONA_NOTION_DBS to read")
+        return []
+    if isinstance(notion_dbs, str):
+        notion_dbs = [notion_dbs]
+    personas = []
+    for name in notion_dbs:
+        personas.extend(_load_notion_db(name))
+    return personas
+
+
 # ---------- public API ----------
-def load_personas(template_agent=None, persona_files=None, source=None):
+_SOURCE_ALIASES = {"BOTH": ["RDB", "EXCEL"]}
+
+
+def _source_list(src):
+    items = src if isinstance(src, (list, tuple)) else str(src or "").split(",")
+    out = []
+    for s in items:
+        for name in _SOURCE_ALIASES.get(str(s).strip().upper(), [str(s).strip().upper()]):
+            if name and name not in out:
+                out.append(name)
+    return out or ["EXCEL"]
+
+
+def _agent_persona_settings(template_agent):
+    try:
+        data = dmu.read_json_file(template_agent, agent_folder_path) or {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_personas(template_agent=None, persona_files=None, source=None, notion_dbs=None):
     """Return all personas. When template_agent is specified, return only those
     targeting that template (or those unspecified, i.e. shared across all templates).
-    Specifying source lets you switch the reference source per agent ("EXCEL"/"RDB"/"BOTH").
-    When unspecified, falls back to the AGENT_PERSONA_SOURCE environment variable."""
-    src = (source or get_source()).upper()
-    if src == "RDB":
-        personas = _load_personas_rdb()
-    elif src == "BOTH":
-        personas_excel = _load_personas_excel(persona_files)
-        personas_rdb = _load_personas_rdb()
-        rdb_ids = {p["persona_id"] for p in personas_rdb}
-        personas = personas_rdb + [p for p in personas_excel if p["persona_id"] not in rdb_ids]
-    else:
-        personas = _load_personas_excel(persona_files)
+    Specifying source lets you switch the reference source per agent ("EXCEL"/"RDB"/
+    "NOTION"/"BOTH" or a list of them). Settings left unspecified are read from the
+    template agent's JSON (PERSONA_SOURCE / PERSONA_FILES / PERSONA_NOTION_DBS),
+    then fall back to the AGENT_PERSONA_SOURCE environment variable."""
+    if template_agent and (source is None or persona_files is None or notion_dbs is None):
+        agent_data = _agent_persona_settings(template_agent)
+        if source is None:
+            source = agent_data.get("PERSONA_SOURCE")
+        if persona_files is None:
+            persona_files = agent_data.get("PERSONA_FILES") or None
+        if notion_dbs is None:
+            notion_dbs = agent_data.get("PERSONA_NOTION_DBS") or None
+
+    personas, seen = [], set()
+    for src in _source_list(source or get_source()):
+        if src == "EXCEL":
+            loaded = _load_personas_excel(persona_files)
+        elif src == "RDB":
+            loaded = _load_personas_rdb()
+        elif src == "NOTION":
+            loaded = _load_personas_notion(notion_dbs)
+        else:
+            logger.warning(f"unknown persona source (skipping): {src}")
+            continue
+        for p in loaded:
+            if p["persona_id"] not in seen:
+                seen.add(p["persona_id"])
+                personas.append(p)
 
     if template_agent:
         personas = [p for p in personas
@@ -297,11 +500,12 @@ def load_personas(template_agent=None, persona_files=None, source=None):
     return personas
 
 
-def find_personas_by_org(agent_org, template_agent=None, persona_files=None, source=None):
+def find_personas_by_org(agent_org, template_agent=None, persona_files=None, source=None,
+                         notion_dbs=None):
     """Return personas whose ORG (dict) contains every key of the agent-side ORG with equal
     values (subset match). If agent_org is an empty dict, return all personas.
     `source` lets you switch the reference source per agent."""
-    personas = load_personas(template_agent, persona_files, source=source)
+    personas = load_personas(template_agent, persona_files, source=source, notion_dbs=notion_dbs)
     if not isinstance(agent_org, dict) or not agent_org:
         return personas
     matched = []

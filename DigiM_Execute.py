@@ -2207,6 +2207,12 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
             # Select via PersonaSelector
             dmmsg.status(session, "personas_selecting", service_info, max=_max_p)
             yield service_info, user_info, f"[STATUS]Selecting personas (up to {_max_p}, candidates: {len(_candidates)})", {}
+            # A follow-up such as "what about their response?" names no topic,
+            # so the selector reads it against the conversation digest.
+            _sel_context = ""
+            if cfg["memory_use"] and session.chat_history_active_dict:
+                _, _, _sel_dd = session.get_history_max_digest()
+                _sel_context = _sel_dd.get("text", "") if isinstance(_sel_dd, dict) else ""
             try:
                 _selected_ids, _select_reason, _, _, _ = dmt.call_function_by_name(
                     service_info, user_info, "select_personas",
@@ -2216,6 +2222,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                             "PERSONA_SELECTOR", "agent_65PersonaSelector.json"),
                         agent.agent),
                     user_query, _candidates, max_personas=_max_p,
+                    context_text=_sel_context,
                 )
             except Exception as _e:
                 _selected_ids, _select_reason = [], f"selector error: {_e}"
@@ -2479,11 +2486,15 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
 
                 else:
                     # ---- Existing path: single-persona execution (or in_persona) ----
+                    # A step that resolved to exactly one persona (PersonaSelector
+                    # picked one, or a one-ID list) must run as that persona; in_persona
+                    # is unset on this path, so the template agent answered instead.
+                    _single_persona = step_personas[0] if len(step_personas) == 1 else in_persona
                     for response_service_info, response_user_info, response_chunk, export_contents, output_reference in DigiMatsuExecute(
                             service_info, user_info, session_id, session_name, agent_file, model_type,
                             sub_seq, user_input, import_contents, situation, overwrite_items,
                             add_knowledge, prompt_temp_cd, execution, seq_limit, sub_seq_limit,
-                            persona=in_persona, rag_query_text=_rag_query_text_for_step):
+                            persona=_single_persona, rag_query_text=_rag_query_text_for_step):
                         if not last_only or i == last_idx:
                             yield response_service_info, response_user_info, response_chunk, output_reference
                         if response_chunk and not response_chunk.startswith("[STATUS]"):

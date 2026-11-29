@@ -331,8 +331,15 @@ CREATE TABLE IF NOT EXISTS digim_agent_personas (
     define_code    JSONB,          -- Free-form schema (COMPANY_CODE / DEPT_CODE / EMP_CODE, etc.)
     character_text TEXT,           -- Character text (described inline)
     character_file TEXT,           -- File name under the character/ folder (for long descriptions)
-    active         CHAR(1) DEFAULT 'Y'
+    active         CHAR(1) DEFAULT 'Y',
+    purpose        TEXT            -- What PersonaSelector picks by (when to choose this persona)
 );
+```
+
+For an existing table, add the column with the following (the app runs the same ALTER whenever it reads or writes personas):
+
+```sql
+ALTER TABLE digim_agent_personas ADD COLUMN IF NOT EXISTS purpose TEXT;
 ```
 
 Example migration from Excel (`user/common/agent/persona_data/`):

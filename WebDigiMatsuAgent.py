@@ -2780,7 +2780,8 @@ def _agent_engine_selectors(label, kp):
     # If this agent has personas, allow selecting one (optional; "(none)" means no override)
     _persona = None
     _pfiles = _aj.get("PERSONA_FILES")
-    if _af and _pfiles:
+    # Notion / RDB personas come with no PERSONA_FILES, so a source of its own also counts.
+    if _af and (_pfiles or _aj.get("PERSONA_SOURCE") or _aj.get("PERSONA_NOTION_DBS")):
         try:
             _plist = dap.load_personas(template_agent=_af, persona_files=_pfiles, source=_aj.get("PERSONA_SOURCE"))
         except Exception:
@@ -10531,6 +10532,22 @@ def main():
                 st.session_state.selected_persona_ids = [_label_to_pid[lbl] for lbl in _selected_labels]
                 if len(st.session_state.selected_persona_ids) >= 2:
                     st.caption(f"Multi-persona parallel-execution mode ({len(st.session_state.selected_persona_ids)} personas)")
+                # The agent's EXECUTION_DEFAULTS.MAX_PERSONAS is applied to
+                # max_personas on agent switch / session load, so it is the default here.
+                st.session_state.max_personas = st.number_input(
+                    "Max Personas",
+                    min_value=1, max_value=20,
+                    value=int(st.session_state.get("max_personas", 3)),
+                    step=1,
+                    help=("Upper bound on how many personas PersonaSelector picks from this ORG"
+                          " in chain.PERSONAS=\"THINKING\" steps. Personas picked by hand above"
+                          " all run in chain.PERSONAS=\"WEB_UI\" steps."),
+                )
+                # Without the Personas target the selector is skipped and every
+                # hand-picked persona answers, which reads as the cap being ignored.
+                if not (st.session_state.get("thinking_mode")
+                        and "Personas" in (st.session_state.get("thinking_targets") or [])):
+                    st.caption("Auto-select is off: turn on Thinking Mode with the Personas target.")
             else:
                 st.caption("No matching personas")
                 st.session_state.selected_persona_ids = []
@@ -11166,10 +11183,16 @@ def main():
         if st.session_state._bg_task:
             _task_status = _read_bg_task_status()
             if _task_status.get("status") == "done":
+                # st.error() here was wiped by the st.rerun() below in the same
+                # pass, so a failed Update RAG looked like it had succeeded.
                 if _task_status.get("error"):
-                    st.error(f"Error: {_task_status['error']}")
+                    st.session_state.sidebar_message = f"Error: {_task_status['error']}"
                 else:
                     st.session_state.sidebar_message = f"{_task_status.get('message', '')} completed"
+                # The RAG DB list is otherwise rebuilt only at login or after a
+                # delete, so collections created by this run stayed hidden.
+                if (st.session_state._bg_task or {}).get("type") == "rag":
+                    st.session_state.rag_data_list = dmc.get_rag_list()
                 st.session_state._bg_task = None
                 _clear_bg_task_status()
                 st.rerun()
@@ -12546,19 +12569,6 @@ f"nodes {_missed_n_main} / edges {_missed_e_main}."
                             " runs and its result is fed to the next Thinking turn, up to N times."
                         ),
                     )
-                    if "Personas" in st.session_state.thinking_targets:
-                        try:
-                            _yaml = dmu.read_yaml_file("setting.yaml")
-                            _default_max_p = int(_yaml.get("MAX_PERSONAS", 3))
-                        except Exception:
-                            _default_max_p = 3
-                        st.session_state.max_personas = st.number_input(
-                            "Max Personas (cap when using Thinking)",
-                            min_value=1, max_value=20,
-                            value=int(st.session_state.get("max_personas", _default_max_p)),
-                            step=1,
-                            help="Upper bound for PersonaSelector in chain.PERSONAS=\"THINKING\" steps.",
-                        )
 
                 # Resolves the engine list for the Skills picker's web-search
                 # controls below. Defined here because it reads setting.yaml.

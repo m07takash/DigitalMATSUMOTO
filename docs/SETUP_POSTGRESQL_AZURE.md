@@ -331,8 +331,15 @@ CREATE TABLE IF NOT EXISTS digim_agent_personas (
     define_code    JSONB,          -- 自由スキーマ（COMPANY_CODE/DEPT_CODE/EMP_CODE等）
     character_text TEXT,           -- キャラクターテキスト（直接記述）
     character_file TEXT,           -- character/フォルダ配下のファイル名（長文の場合）
-    active         CHAR(1) DEFAULT 'Y'
+    active         CHAR(1) DEFAULT 'Y',
+    purpose        TEXT            -- PersonaSelector が選ぶ根拠（どんな相談のときに選ぶか）
 );
+```
+
+既存の表には次で列を足します（アプリもペルソナを読み書きするたびに同じ ALTER を流します）:
+
+```sql
+ALTER TABLE digim_agent_personas ADD COLUMN IF NOT EXISTS purpose TEXT;
 ```
 
 Excel（`user/common/agent/persona_data/`）からの移行登録例:

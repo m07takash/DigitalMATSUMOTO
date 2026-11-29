@@ -571,7 +571,7 @@ def ext_generate_pureLLM(agent_file, query, memories_selected=[], prompt_temp_cd
 
 # Override agent data from a persona dict (returned by DigiM_AgentPersona.load_personas).
 # Overridden: NAME / ACT / PERSONALITY (including character_text/character_file) / HABIT (filter) / KNOWLEDGE (filter) / DEFINE_CODE
-# Immutable:  ENGINE / SUPPORT_AGENT / BOOK / SKILL / FEEDBACK / GROUP / ORG / PERSONA_FILES
+# Immutable:  ENGINE / SUPPORT_AGENT / BOOK / SKILL / FEEDBACK / GROUP / ORG / PERSONA_FILES / PERSONA_SOURCE / PERSONA_NOTION_DBS
 def _apply_persona(agent_data, persona):
     if not persona:
         return agent_data

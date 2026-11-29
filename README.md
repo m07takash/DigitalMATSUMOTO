@@ -369,7 +369,7 @@ cp startup.sh_sample   startup.sh     # 起動スクリプト（実行権限付�
 | `LOGIN_AUTH_METHOD` | `JSON` | ログイン認証方法（旧方式）。`JSON`: `USER_MST_FILE`を使用 / `RDB`: PostgreSQLの`digim_users`テーブルを使用（初回アクセス時に自動作成）。`setting.yaml` の `MST_STORE_METHOD=PostgreSQL` が設定されていればそちらが優先され、この値は無視される |
 | `HISTORY_ARCHIVE_API_TOKEN` | （未設定） | API の `/admin/history/*`（履歴の退避・削除・復元）を有効にするトークン。未設定ならそれらは 403。WebUI / CLI / スケジューラには関係しない |
 | `COOKIE_SECRET` | （未設定） | ログイン状態を保つ Cookie の署名鍵。**必ず自分の長いランダム値を設定してください** — 未設定だとソースコードに書かれた共通の値で署名され、それを知っていれば誰でも任意のユーザーの Cookie を作れます。変えると全員がログアウトします |
-| `AGENT_PERSONA_SOURCE` | `EXCEL` | エージェントペルソナのソース。`EXCEL`: `user/common/agent/persona_data/`配下のxlsx / `RDB`: `digim_agent_personas`テーブル / `BOTH`: マージ |
+| `AGENT_PERSONA_SOURCE` | `EXCEL` | エージェントペルソナのソース。`EXCEL`: `user/common/agent/persona_data/`配下のxlsx / `RDB`: `digim_agent_personas`テーブル / `NOTION`: エージェントの `PERSONA_NOTION_DBS` で指定した Notion DB / `BOTH`: Excel と RDB をマージ。`NOTION,EXCEL` のようにカンマ区切りで並べると、その順にマージ（同じ persona_id は先の方を使う） |
 | `USER_MEMORY_HISTORY_BACKEND` / `NOWADAY_BACKEND` / `PERSONA_BACKEND` | `EXCEL` | ユーザーメモリ各層の保存先（EXCEL/NOTION/RDB）。詳細は「ユーザーメモリ（階層的ユーザー理解）」を参照 |
 | `USER_MEMORY_DEFAULT_LAYERS` | `persona,nowaday,history` | ユーザーメモリのシステムデフォルト有効層（空文字 `""` で全Off） |
 | `USER_MEMORY_AUTO_APPROVE_THRESHOLD` | `0.8` | Persona項目をconfidenceで自動承認する閾値 |
@@ -2526,7 +2526,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 
 #### ORG / Persona（複数ペルソナ並列実行）
 
-1つのテンプレートエージェントに対して、PostgreSQL（`digim_agent_personas`）またはExcel（`user/common/agent/persona_data/`）で **複数ペルソナ** を登録し、ORGで切り替えてWebUI／プラクティスから並列実行できます。
+1つのテンプレートエージェントに対して、PostgreSQL（`digim_agent_personas`）、Excel（`user/common/agent/persona_data/`）、Notion DB のいずれか（併用も可）で **複数ペルソナ** を登録し、ORGで切り替えてWebUI／プラクティスから並列実行できます。
 
 **エージェントJSONへの追加項目**:
 ```json
@@ -2540,7 +2540,8 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 ```
 - `ORG`: 選択可能な組織dictのリスト（実行時にWebUI/プラクティスで1つ選ぶ）
 - `PERSONA_FILES`: `persona_data/` 配下から読み込むExcelファイル名のリスト（省略時は全xlsx走査。`PERSONA_SOURCE="RDB"`時は無視）
-- `PERSONA_SOURCE`: **エージェント単位で参照先を上書き**。`"EXCEL"`/`"RDB"`/`"BOTH"`から選択。**省略時は環境変数 `AGENT_PERSONA_SOURCE`** にフォールバック
+- `PERSONA_SOURCE`: **エージェント単位で参照先を上書き**。`"EXCEL"`/`"RDB"`/`"NOTION"`/`"BOTH"`、または `["NOTION", "EXCEL"]` のようなリストから選択（リストは先に書いた方が同じ persona_id で優先）。**省略時は環境変数 `AGENT_PERSONA_SOURCE`** にフォールバック
+- `PERSONA_NOTION_DBS`: `PERSONA_SOURCE` に `NOTION` を含めるときに読む Notion DB のリスト。`notion_db` マスタのキー名を書く（DB ID をそのまま書いても可）
 
 **マッチング**: `agent.ORG`（実行時に選択した1要素）の全キーを、`persona.org` が同値で含めばマッチ（agentがpersonaのサブセット）。例:
 - persona: `{company:"寄稿先エディター陣", dept:"ATLAS日本版"}`（`Sample_personas.xlsx` の三宅慧）
@@ -2589,8 +2590,10 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 
 `chain.PERSONAS = "THINKING"` のときは [`agent_65PersonaSelector.json`](user/common/agent/agent_65PersonaSelector.json) が呼ばれ、ユーザーの質問内容に応じて最適なペルソナを **最大N人** 自動選定します:
 - **候補プール**: 選択中ORG（WebUIで選んだ1つ）に合致するペルソナ全件
-- **上限N**: WebUIサイドバーの「Max Personas」入力（既定は `setting.yaml` の `MAX_PERSONAS=3`）
-- **選定ロジック**: PersonaSelectorが質問の内容と互いに補完的な視点を持つペルソナを選ぶ。1人で十分なら1人、専門外は除外
+- **発動条件**: Thinking Mode が ON で、Thinking Targets に `Personas` が入っていること（エージェント JSON では `THINKING.TARGETS` に `"Personas"`）。入っていないと選定を飛ばし、UI で選んだペルソナが全員回答する
+- **上限N**: WebUIサイドバーの「Personas:」の下の「Max Personas」入力。既定はエージェントの `EXECUTION_DEFAULTS.MAX_PERSONAS`（無ければユーザーの Defaults の `Max Personas`、`setting.yaml` の `MAX_PERSONAS=3` の順）。`PERSONAS = "WEB_UI"` のステップでは使わず、UI で選んだ人数がそのまま走る
+- **選定ロジック**: PersonaSelectorが各ペルソナの `purpose`（どんな相談のときに選ぶか）と `act` を読み、質問に関係が強く、互いに補完的な視点を持つペルソナを**原則N人**選ぶ。関係する人がN人に満たないときだけ減らす（無関係な人で数を埋めない）。Memory Use が ON なら会話のダイジェストも渡すので、「その件は？」のような続きの質問も前の話題で選ぶ
+- **1人だけ選ばれたとき**: そのペルソナとして回答する（テンプレートエージェントのままにはならない）
 - **フォールバック**: 選定失敗 / 0人選定 → UI multiselect の選択にフォールバック
 - **Detail Information**: `_THINKING_RESULT.personas_reason` に選定理由が記録される
 
@@ -2607,6 +2610,7 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 | `template_agent` | str | 紐付くテンプレ（空なら全テンプレ共通） |
 | `org` | JSON | `{"company":"...", "dept":"..."}` |
 | `company` / `dept` / `name` / `act` | str | 表示・ログ用 |
+| `purpose` | str | PersonaSelector が選ぶ根拠（どんな相談のときに選ぶか）。HABIT / BOOK の `PURPOSE` と同じ考え方。空なら `character_text` の先頭を渡す |
 | `personality` | JSON | テンプレの`PERSONALITY`を全置換 |
 | `habits` | str | `ALL` または `DEFAULT,FRIENDLY` |
 | `knowledge` | str | `ALL` または `Quote,Memo` |
@@ -2614,6 +2618,17 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 | `character_text` | str | 直接記述 |
 | `character_file` | str | `character/` 配下のファイル名 |
 | `active` | `Y`/`N` | 論理削除 |
+
+**Notionスキーマ**（1ページ1ペルソナ）:
+- プロパティ名は Excel の列名と同じ（大文字小文字は区別しない）。テキスト・タイトル・セレクト・マルチセレクト・チェックボックス・数値・日付・URL・ID・数式のプロパティを読める
+- `name` プロパティが無ければ、タイトルのプロパティ（「名前」など）を `name` として使う
+- `org` が空なら `company` / `dept` から作る（JSON をセルに打たなくてよい）
+- `habits` / `knowledge` はマルチセレクトでも、`ALL` やカンマ区切りのテキストでもよい
+- `active` をチェックボックスにすると、チェックを外したページが対象外になる（プロパティが無ければ全ページが対象）
+- `personality` / `define_code` は Excel と同じく JSON を書く
+- **ページの本文がキャラクター設定になる**（`character_text` と `character_file` が空のとき）。見出しや箇条書きは Markdown 風のテキストにして渡す
+- DB を読むのは `setting.yaml` の `PERSONA_NOTION_CACHE_SEC`（既定 60 秒）ごとに1回。本文はページが編集されたときだけ読み直す。Notion に繋がらないときは、最後に読めた内容を使う
+- DB は Notion のインテグレーションに共有しておく（RAG の Notion 取り込みと同じ `NOTION_TOKEN` を使う）
 
 **RDBスキーマ**: 詳細は `docs/SETUP_POSTGRESQL.md` の `digim_agent_personas` 項を参照。
 
@@ -3415,7 +3430,7 @@ Knowledge Explorerは、RAGデータの分析画面です。サイドバーの�
 
 > **ペルソナ絞り込み：** サイドバーで Persona を選択している場合、そのペルソナの `define_code` を使い、各 KNOWLEDGE の **DATA単位 `FILTER`（`DEFINE_CODE.CODES` のマッピング）** に従ってチャンクを絞り込みます（実RAGと同一ロジック `_build_where_limitation`）。複数ペルソナ選択時は **和集合**（例: `user_name in [Reika, Mone]`）。DATA に `FILTER` が無い／ペルソナ未選択の場合は絞り込みなし（全件）。
 
-> **解説エージェントのペルソナ：** Clustering / Trend / Topic の各解説で、選択した解説エージェントが `PERSONA_FILES` を持つ場合は **Persona セレクタ（任意・1つ選択）** が表示され、そのペルソナの人格で解説を生成します（`(none)` で未適用）。複数回実行すると履歴に「Agent・ペルソナ名 / エンジン」で記録され、ドロップダウンで切替表示できます。
+> **解説エージェントのペルソナ：** Clustering / Trend / Topic の各解説で、選択した解説エージェントが `PERSONA_FILES` / `PERSONA_SOURCE` / `PERSONA_NOTION_DBS` のいずれかを持つ場合は **Persona セレクタ（任意・1つ選択）** が表示され、そのペルソナの人格で解説を生成します（`(none)` で未適用）。複数回実行すると履歴に「Agent・ペルソナ名 / エンジン」で記録され、ドロップダウンで切替表示できます。
 
 すべての分析は **Total と RAG NAME ごと** に固定で表示されます。重い図（散布図・棒グラフ・ワードクラウド等）は分析実行時に一度だけ生成して画像化し、以降の再描画では再計算しません（操作性改善）。
 

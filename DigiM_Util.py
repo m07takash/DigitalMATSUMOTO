@@ -287,7 +287,7 @@ def extract_list_pattern(text, pattern=r"(\[\s*{.*?}\s*\])"):
 # explicit list rather than a fuzzy parser: dateutil fills a partial value in
 # from today ("2024" became today's month and day), which invents a precision
 # the source never had and changes with the day the import ran.
-_DATE_INPUT_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y%m%d")
+_DATE_INPUT_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y%m%d", "%Y年%m月%d日")
 
 
 def normalize_date(value, field_name=""):

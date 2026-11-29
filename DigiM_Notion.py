@@ -69,8 +69,20 @@ def get_num_by_id(pages, page_id, item):
 # dropping otherwise-valid pages (Graph RAG doesn't require create_date).
 def get_date_by_id(pages, page_id, item):
     for page in pages:
-        if page['id'] == page_id and item in page['properties'] and page['properties'][item]['date']:
-            return page['properties'][item]['date']['start'][:10]
+        if page['id'] == page_id and item in page['properties']:
+            prop = page['properties'][item]
+            ptype = prop.get('type')
+            if ptype == 'date':
+                return prop['date']['start'][:10] if prop.get('date') else ""
+            # A date kept in a text column ("2008/8/10") is left to
+            # dmu.normalize_date downstream. Indexing ['date'] here raised a
+            # KeyError that stopped Update RAG for every RAG after this one.
+            val = prop.get(ptype)
+            if ptype in ('rich_text', 'title'):
+                return "".join(seg.get('plain_text', '') for seg in (val or []))
+            if ptype == 'select':
+                return (val or {}).get('name', '') if val else ""
+            return ""
     return ""
 
 # Fetch a rich-text field for a page ID
