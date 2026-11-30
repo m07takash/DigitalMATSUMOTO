@@ -152,6 +152,34 @@ def answer_body(text: str) -> str:
     body, tail = split_display_only_sections(text)
     return body.rstrip() if tail else (body or "")
 
+_DIGEST_HEADER = "【Conversation digest so far】"
+_DIGEST_HEADER_RE = re.compile(
+    r"\A(?:\s*(?:" + re.escape(_DIGEST_HEADER) + r"|\(初回のためまだ無し\)))+\s*")
+
+
+def strip_digest_header(text: str) -> str:
+    """Digest text without its leading header. The digest is carried over
+    verbatim each turn, so headers added on top of it used to pile up."""
+    return _DIGEST_HEADER_RE.sub("", text or "")
+
+
+# Inputs that embed earlier persona answers: PERSONA_MERGE="include_query"
+# between chain steps, and the Include Query checkbox.
+_PREV_ANSWERS_MARKERS = (
+    ("[前回の各ペルソナの回答]\n", "\n\n[今回の質問]\n"),
+    ("[Each persona's previous response]\n", "\n\n[Current question]\n"),
+)
+
+
+def split_prev_answers(text: str):
+    """(embedded answers, the question itself); ("", text) when none are embedded."""
+    for head, sep in _PREV_ANSWERS_MARKERS:
+        if (text or "").startswith(head) and sep in text:
+            answers, question = text[len(head):].split(sep, 1)
+            return answers.strip(), question
+    return "", text or ""
+
+
 def strip_display_only_sections(text: str) -> str:
     if not text or not isinstance(text, str):
         return text or ""

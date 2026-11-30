@@ -58,7 +58,7 @@ def dialog_digest(service_info, user_info, session_id, session_name, agent_file,
         kind = item.get("kind") or "latest_turn"
         text = item.get("text", "")
         if kind == "prev_digest":
-            prev_digest_text = text
+            prev_digest_text = dmu.strip_digest_header(text)
         else:
             latest_turn_lines.append(
                 f'{{"role": "{item.get("role","")}", "content": "{text}"}}'
@@ -85,7 +85,7 @@ def dialog_digest(service_info, user_info, session_id, session_name, agent_file,
     prompt_tokens = dmu.count_token(tokenizer, model_name, prompt)
     response_tokens = dmu.count_token(tokenizer, model_name, response)
 
-    response = "【Conversation digest so far】\n" + response
+    response = "【Conversation digest so far】\n" + dmu.strip_digest_header(response)
     return service_info, user_info, response, model_name, prompt_tokens, response_tokens
 
 

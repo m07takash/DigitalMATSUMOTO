@@ -722,6 +722,21 @@
                 "key": "response",
                 "name": "response",
                 "type": "text"
+            },
+            {
+                "key": "user_name",
+                "name": "user_name",
+                "type": "text"
+            },
+            {
+                "key": "agent_file",
+                "name": "agent_file",
+                "type": "text"
+            },
+            {
+                "key": "persona_name",
+                "name": "persona_name",
+                "type": "text"
             }
         ]
     },

@@ -91,7 +91,76 @@ SKILL_BLOCK_RULES = (
 )
 
 
-def wrap_skill_context(name, text, header=""):
+# Web search material needs rules of its own. Models doubt news they were not
+# trained on, and without this they answered "I could not verify the article"
+# instead of the question.
+WEB_SEARCH_BLOCK_RULES = (
+    "Rules for using this block:\n"
+    "- This material comes from a live web search run just now for this answer. "
+    "It can describe events after your training data; not remembering an event "
+    "is not a reason to doubt it.\n"
+    "- Take what the listed sources report as the working premise and answer the "
+    "question itself. Attribute in passing where useful (e.g. \"according to "
+    "Reuters\"), but do not comment on whether you opened an article, saw a link, "
+    "or could verify it yourself.\n"
+    "- Raise doubt only when the material itself gives a concrete reason (sources "
+    "contradict each other, a figure is implausible, or a claim the answer depends "
+    "on has only a weak source). Say it once, specifically, then move on.\n"
+    "- Keep specific facts (proper nouns, numbers, dates, quotes) accurate to the "
+    "material. Do NOT quote whole paragraphs verbatim — rephrase in your own voice.\n"
+    "- Any opinion or conclusion in the material is not yours; form your own view.\n"
+    "- Tone, vocabulary, and perspective follow your own persona. The user's intent "
+    "leads; use only the facts relevant to their question.\n"
+    "- If the material contains numbered citations like [1], [2], you may "
+    "reuse those markers verbatim in your answer to attribute claims.\n"
+)
+
+
+def is_web_search_skill(name):
+    return name == "WebSearch" or str(name).startswith("WebSearch_")
+
+
+_URL_DATE_RE = re.compile(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)")
+
+
+def web_source_lines(text, export_contents):
+    """Source and date of each search result, for the model to attribute by.
+    URLs are left out on purpose: they cost tokens and the citation step has
+    them already. Numbered only when the text cites by number — otherwise the
+    numbers would invite citations that match nothing."""
+    cited = {int(n) for n in re.findall(r"\[(\d{1,3})\]", text or "")}
+    lines, seen = [], set()
+    for i, u in enumerate(export_contents or [], 1):
+        if isinstance(u, str):
+            u = {"url": u}
+        if not isinstance(u, dict) or (cited and i not in cited):
+            continue
+        url = str(u.get("url") or "")
+        host = re.sub(r"^www\.", "", url.split("//", 1)[-1].split("/", 1)[0].lower())
+        # Google returns redirect links and puts the site name in the title.
+        source = str(u.get("title") or "") if (not host or "vertexaisearch" in host) else host
+        if not source:
+            continue
+        date = str(u.get("date") or "")[:10]
+        if not date:
+            m = _URL_DATE_RE.search(url)
+            date = f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}" if m else str(u.get("last_updated") or "")[:10]
+        entry = f"{source}, {date}" if date else source
+        if cited:
+            lines.append(f"[{i}] {entry}")
+        elif entry not in seen:
+            seen.add(entry)
+            lines.append(f"- {entry}")
+    return lines
+
+
+def web_search_material(text, export_contents):
+    """Search text followed by its sources, ready to go inside a reference block."""
+    lines = web_source_lines(text, export_contents)
+    return f"{text}\n\nSources (site, date):\n" + "\n".join(lines) if lines else text
+
+
+def wrap_skill_context(name, text, header="", export_contents=None):
     """Guardrail wrapper around a MERGE=CONTEXT skill result. Softer than the
     original Web Search wording so the LLM keeps concrete facts (proper
     nouns, numbers, dates) from the reference — the 'don't copy verbatim'
@@ -99,9 +168,12 @@ def wrap_skill_context(name, text, header=""):
     player names in Web Search results. Persona still wins on tone."""
     _title = render_skill_header(header, name,
                                   f"Reference material — SKILL:{name} result")
+    _rules = SKILL_BLOCK_RULES
+    if is_web_search_skill(name):
+        _rules, text = WEB_SEARCH_BLOCK_RULES, web_search_material(text, export_contents)
     return (
         f"\n[SKILL:{name} BEGIN] {_title}\n"
-        f"{SKILL_BLOCK_RULES}"
+        f"{_rules}"
         "---\n"
         f"{text}\n"
         f"---\n[SKILL:{name} END]\n"

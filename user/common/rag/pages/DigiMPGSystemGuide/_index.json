@@ -174,15 +174,16 @@
     {
       "id": "12",
       "title": "Chat タブのその他の機能",
-      "timestamp": "2026-11-29",
-      "summary": "Chat タブのその他の機能の章の入口。Detail Information、セッションサマリー、Compare Agent の Knowledge / Book 除外、下書きモード、Activate Sessions の案内と、Knowledge Utility・Batch Test の説明の場所。",
+      "timestamp": "2026-11-30",
+      "summary": "Chat タブのその他の機能の章の入口。Detail Information、セッションサマリー、Compare Agent の Knowledge / Book 除外、下書きモード、Activate Sessions、フィードバックの案内と、Knowledge Utility・Batch Test の説明の場所。",
       "tags": [
         "Chat",
         "Detail Information",
         "セッションサマリー",
         "Compare Agent",
         "下書きモード",
-        "Activate Sessions"
+        "Activate Sessions",
+        "フィードバック"
       ],
       "category": "Chat タブのその他の機能",
       "sort_order": 12
@@ -416,7 +417,7 @@
     {
       "id": "8-2",
       "title": "会話履歴の保存バックエンド",
-      "timestamp": "2026-11-29",
+      "timestamp": "2026-11-30",
       "summary": "`setting.yaml` の `SESSION_STORE_METHOD` で選択します。デフォルトは **JSON**（従来通り 1 セッション 1 ファイル）。数百ターン規模のセッションを扱う場合や複数プロセスから同時に書き込む場合は PostgreSQL / CosmosDB を推奨。",
       "tags": [
         "SESSION_STORE_METHOD",
@@ -448,7 +449,7 @@
     {
       "id": "8-4",
       "title": "エージェントの設定",
-      "timestamp": "2026-11-29",
+      "timestamp": "2026-11-30",
       "summary": "`user/common/agent/` 配下にエージェント定義JSONを配置します。`agent_10Sample.json` をコピーしてカスタマイズするのが推奨です。",
       "tags": [
         "Name",
@@ -480,8 +481,8 @@
     {
       "id": "8-6",
       "title": "Web検索の設定",
-      "timestamp": "2026-11-29",
-      "summary": "Web検索を有効にすると、LLMへの入力にWebの最新情報を付加できます。WebUIのチャット入力欄上部の「WEB Search」チェックボックスで有効化し、隣のセレクトボックスでエンジンを切り替えられます。",
+      "timestamp": "2026-11-30",
+      "summary": "Web検索の有効化（Skills の BEFORE で WebSearch を選ぶ）、検索エージェントに意見を求めず事実だけを集めさせる指示、出典（サイト名と日付）付きの注入ルール、検索文とシチュエーション、送信前ガードレール、対応エンジンと setting.yaml。",
       "tags": [
         "Web",
         "WEB",
@@ -856,6 +857,24 @@
       ],
       "category": "Chat タブのその他の機能",
       "sort_order": 1205
+    },
+    {
+      "id": "12-6",
+      "title": "フィードバック（回答への評価・コメントの記録）",
+      "timestamp": "2026-11-30",
+      "summary": "回答へのコメント（フィードバック）を、ユーザー名・サービスID・ユーザーID・エージェント・ペルソナ名と一緒に CSV / Notion に保存する機能の使い方、記録される項目、エージェントの FEEDBACK 設定と列の足し方。",
+      "tags": [
+        "フィードバック",
+        "Feedback",
+        "FEEDBACK",
+        "FIELD_MAP",
+        "ユーザー名",
+        "サービスID",
+        "ユーザーID",
+        "ペルソナ"
+      ],
+      "category": "Chat タブのその他の機能",
+      "sort_order": 1206
     },
     {
       "id": "13-1",

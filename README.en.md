@@ -53,6 +53,7 @@
   - [Session Summary (user-defined session dossier)](#session-summary-user-defined-session-dossier)
   - [Compare Agent — regression with KNOWLEDGE / BOOK exclusion](#compare-agent--regression-with-knowledge--book-exclusion)
   - [Draft input mode](#draft-input-mode)
+  - [Feedback (comments on answers)](#feedback-comments-on-answers)
 - [Batch Test (bulk Q&A evaluation)](#batch-test-bulk-qa-evaluation)
   - [Input Excel format](#input-excel-format)
   - [Output Excel format](#output-excel-format)
@@ -1001,7 +1002,7 @@ The default period is `ARCHIVE_DAYS` (`ARCHIVE_TURN_DAYS` for prune), the turns 
 | `Session Archive` | Session archive feature |
 | `RAG Management` | RAG data management (Update RAG Data, etc.) |
 | `Conversation Settings` | Gates the whole "**Conversation Settings**" expander on the Chat screen (Streaming/Memory/Web/BOOK/Personality Override/User Memory/Session Summary/Time/Situation/Skills). Default `true`.<br>Note: the legacy `Exec Setting` / `RAG Setting` keys were absorbed into this one and are ignored if present. |
-| `Feedback` | Feedback feature |
+| `Feedback` | Feedback feature (see "Feedback" in the "Chat tab — other features" chapter) |
 | `Details` | Show detailed information |
 | `Analytics Knowledge` | Knowledge usage analysis |
 | `Analytics Compare` | Agent comparison analysis |
@@ -1930,51 +1931,7 @@ None fires "always" — the description of each tool explicitly reads `Use ONLY 
 
 #### FEEDBACK (feedback settings)
 
-Defines the storage destination and format for feedback against conversation history.
-
-```json
-"FEEDBACK": {
-  "ACTIVE": "Y",
-  "SAVE_MODE": "CSV",
-  "SAVE_DB": "Sample00_Feedback",
-  "DEFAULT_CATEGORY": "Unset",
-  "FEEDBACK_ITEM_LIST": ["memo", "comment"],
-  "FIELD_MAP": [
-    {"key": "title",      "name": "title",      "type": "title"},
-    {"key": "category",   "name": "category",   "type": "category"},
-    {"key": "memo",       "name": "memo",       "type": "text"},
-    {"key": "seq",        "name": "seq",        "type": "number"},
-    {"key": "create_date","name": "create_date", "type": "date"}
-  ]
-}
-```
-
-| Item | Description |
-|------|------|
-| `ACTIVE` | `Y` to enable the feedback feature |
-| `SAVE_MODE` | Storage destination (`CSV` or `Notion`) |
-| `SAVE_DB` | CSV file name / key name for the Notion database ID |
-| `DEFAULT_CATEGORY` | Default value for the WebUI category selection |
-| `FEEDBACK_ITEM_LIST` | List of feedback items |
-| `FIELD_MAP` | Definition of save fields (`key`: internal key, `name`: CSV column name, `type`: data type) |
-
-**FIELD_MAP data types:**
-
-| type | CSV | Notion |
-|------|-----|--------|
-| `title` | First column | Page title |
-| `text` | String | `update_notion_rich_text_content` |
-| `number` | String | `update_notion_num` |
-| `date` | Date conversion (YYYY/MM/DD) | `update_notion_date` |
-| `category` | String | `update_notion_select` |
-| `checkbox` | String | `update_notion_chk` |
-
-When saving to Notion, you can specify the property name individually via `notion_name`. Also, specifying `default` lets you set a fixed value that is independent of the data.
-
-```json
-{"key": "input_class", "name": "input_class", "notion_name": "Input Class", "type": "category", "default": "Feedback"},
-{"key": "confirmed",   "name": "confirmed",   "notion_name": "ConfirmedChk",  "type": "checkbox", "default": true}
-```
+Sets where comments on answers are saved (CSV / Notion) and which columns are recorded. How to write it, and the recorded items (user name, service ID, user ID, agent, persona name and so on), are described under [Feedback](#feedback-comments-on-answers) in the "Chat tab — other features" chapter.
 
 #### SUPPORT_AGENT (support agents)
 
@@ -2517,8 +2474,15 @@ For a single template agent, you can register **multiple personas** in PostgreSQ
 
 **Parallel execution / memory control**:
 - Select multiple personas in the WebUI sidebar -> on send, run in parallel via `ThreadPoolExecutor` (limit `MAX_PARALLEL_PERSONAS`)
-- Each sub_seq run in parallel is automatically assigned `setting.memory_flg="N"` and excluded from the next turn's conversation memory (`get_memory`). The display remains
+- Each sub_seq run in parallel is automatically assigned `setting.memory_flg="N"`. Answers given by a chain's `PERSONAS` enter the next turn's conversation memory (`get_memory`) **labelled with the speaker's name** (see "Speakers in conversation memory" below). A turn that ran a whole practice without `PERSONAS` in parallel stays out of memory through the turn's `MEMORY_FLG="N"`. The display remains either way
 - If the "Include Query" checkbox is ON, the full responses of each persona are embedded at **the head of the user input on the next turn** (no effect on RAG query generation)
+
+**Speakers in conversation memory** (the same for several personas and for a conversation that switches agents):
+- Only the answers of whoever is about to speak (rows with the same `agent_file` and `persona_id`) are passed as `assistant`. Everyone else's answers go on the user side, labelled as that person's words and not the speaker's own
+- The user's words are the question as typed. Input assembled inside a chain (such as the earlier persona answers) is not treated as the user's words
+- The digest is passed as a summary memo that is nobody's words
+- When others have spoken, a note on the participants is added to the system prompt, which also tells a first-time speaker so
+- Over the limit, whole turns are dropped. A turn that does not fit first loses the other personas' answers, keeping the question, the speaker's own answer and the summary
 
 **Practice integration (chain.PERSONAS)**:
 
@@ -2668,9 +2632,17 @@ In this example, the first step generates an image, and the second step has a di
 
 ### Web search configuration
 
-Enabling Web search lets you supplement the input to the LLM with the latest information from the Web. You enable it with the "WEB Search" checkbox above the WebUI chat input field, and switch engines with the adjacent select box.
+Enabling Web search lets you supplement the input to the LLM with the latest information from the Web. In the WebUI, select `WebSearch` in the BEFORE column of Skills in the chat screen's "Conversation Settings"; the engine is chosen there too.
 
-**Injection guardrail**: The raw web-search body is not mixed straight into `user_query`; it is wrapped in `[参考資料 — Web検索結果 (ここから)]` / `[参考資料 END]` (see [DigiM_Execute.py `web_context`](DigiM_Execute.py)) with four rules — do not copy verbatim, respect the personality voice, prioritize the ongoing conversation and user intent, and use only what's necessary. This suppresses the failure mode where the LLM starts echoing the web page's tone and loses its own persona / conversation context.
+**The search agent only gathers facts**: web search is there to collect related information objectively, nothing more. Even when the input asks for an opinion or a judgement ("what do you think?"), the engine is told not to answer it but to collect the facts a judgement would need (events, dates, figures, who said what, who announced it). It does not write its own opinions, evaluations, predictions or advice; a view found in an article is attributed to whoever holds it, and sources that disagree are both reported. This instruction is added after `*_SEARCH_SYSTEM_PROMPT` in `setting.yaml` for all six engines (`_OBJECTIVE_INSTRUCTION`, [web_search.py](user/common/tool/web_search.py)). The "conversation so far" in the search text is likewise marked as being there only to resolve terms and references, not to pass on the opinions in it. Thinking is the job of the agent that receives the result.
+
+**How the result is injected, and the rules**: the result is not mixed into the input; it is passed inside a reference block (`[Reference material — Web search result (start)]` or `[SKILL:WebSearch BEGIN]`). After the text comes `Sources (site, date):`, **a list of sources by site name and date**. The numbers match `[1]` and so on in the text; when the text has no numbers the list is unnumbered. URLs are not passed (to save tokens; the reference links at the end of the answer are unchanged). The built-in web search and the `WebSearch` SKILL share the same rules (`WEB_SEARCH_BLOCK_RULES`, [DigiM_Tool.py](DigiM_Tool.py)).
+
+- The material comes from a search run just now and may describe events after the model's training data; not knowing them is no reason to doubt them
+- Take what the sources report as the premise and answer the question itself; do not discuss whether a link was opened or could be verified
+- Raise doubt only for a concrete reason in the material (sources contradict each other, an implausible figure), once and specifically
+- Keep proper nouns, figures and dates accurate; do not copy paragraphs; tone and viewpoint follow the persona
+- Opinions and conclusions in the material are not your own; form your own view
 
 **Search text and situation**: the built-in web search, Thinking's preview search and the `WebSearch` BEFORE SKILL all build their search text with the same function (`_build_web_search_text`): what to search for (Thinking's query when it made one), the original question, the conversation so far (with MEMORY_USE), the current situation (situation text and date/time), plus a date anchor ("今日の日付は YYYY年MM月DD日 です"). Engines resolve "yesterday" / "recently" against their own idea of today, so every path carries the situation's date (the real date under No Date). The `WebSearch` SKILL uses the engine selected in the UI unless its ARGS_HINT names one, and reuses Thinking's preview result when the text and engine match instead of searching twice. The text actually sent is visible as `search_text` in the web-search log under Detail Information.
 
@@ -3654,6 +3626,7 @@ Besides asking questions and reading answers, the chat screen has features for c
 - **Compare Agent exclusion** — rerun the same question with particular Knowledge / Books left out and compare how the answer changes
 - **Draft input mode** — write the next message while a turn is running and send it when it finishes
 - **Activate Sessions** — bring hidden sessions back to the sidebar
+- **Feedback** — save comments on answers to CSV / Notion together with the user, agent and persona
 
 How much an answer used its knowledge (Knowledge Utility in Analytics Results) is described in "Integration with Chat tab Analytics Results" in the Performance Explorer chapter, and running and scoring a batch of questions in the next chapter, "Batch Test".
 
@@ -3760,6 +3733,105 @@ The banner has `Send draft` / `Discard` buttons. Send becomes enabled once the p
 ### Activate Sessions selector (sidebar)
 
 A multiselect for restoring previously hidden sessions (`Del` toggles `active=N`). Labels show the **session name** (not the id) and the list is **sorted by `last_update_date` descending** (via `get_session_list_inactive_visible`; the multiselect value stays the session id internally so same-named sessions are still uniquely selectable). Non-admin users see only their own sessions. Selection + **`Activate`** button reactivates them in bulk.
+
+### Feedback (comments on answers)
+
+Saves a reader's comment to CSV or Notion together with **whose answer it is about and which one**. The saved data can be reviewed as it is, or ingested as RAG knowledge (see the category filter under "RAG data configuration" for ingesting the CSV).
+
+#### How to use it
+
+1. Under an answer, tick the items you want in "Feedback" (`memo` / `comment`, ...).
+2. Write the comment and choose a category (the choices come from the `category_map` master).
+3. Press **`Feedback`**. It is saved to the chat history and to the agent's `SAVE_DB`.
+
+- It is shown when the user's `Feedback` permission is on and the answering agent's `FEEDBACK.ACTIVE` is `Y`. The items shown are the ones configured when the turn ran; the destination and columns follow the agent's current settings.
+- Only items whose comment changed since the last save are saved. Unticking an item does not remove a saved row.
+- **When one turn has several answers** (personas of THE ORG, a practice chain), set "History Detail Visible" to `ALL` to comment on each answer. In `SUMMARY` the comment goes to the turn's last answer (the summary, for example).
+- From the API use `POST /feedback` (pick the answer with `session_id` / `seq` / `sub_seq`; see "Examples"). What is saved is the same as from the WebUI.
+
+#### Recorded items
+
+Each `key` in `FIELD_MAP` becomes one column (one property in Notion). These keys are available:
+
+| `key` | Item | Notion property (default) | Content |
+|------|------|------|------|
+| `title` | Title | page title | First 20 characters of the session name + `-` + first 20 characters of the comment, with the persona name in between for a persona's answer. **A row with the same title is replaced** |
+| `RAG_Category` | Item name | `RAGカテゴリ` | The ticked item (`memo` / `comment`, ...) |
+| `category` | Category | `カテゴリ` | The chosen category, or `DEFAULT_CATEGORY` |
+| `create_date` | Date | `タイムスタンプ` | The turn's situation date/time (not when the comment was written) |
+| `memo` | Comment | `メモ` | The comment itself |
+| `service_id` | Service ID | `サービスID` | ID of the service that ran the turn (`service_info.SERVICE_ID`): the configured service for the WebUI, the caller's value for the API |
+| `user_id` | User ID | `ユーザーID` | ID of the user who **ran** the turn (`user_info.USER_ID`, the login ID), even when someone else wrote the comment |
+| `user_name` | User name | `ユーザー名` | Display name of `user_id`: `Name` in the users master, or `user_info.NAME` in the history for an ID the master does not have (empty when neither exists) |
+| `agent_file` | Agent | `エージェント` | File name of the agent that gave the answer (e.g. `agent_R3TheRound.json`). In a chain that switches agents, the one that gave this answer |
+| `persona_name` | Persona name | `ペルソナ` | Name of the persona that gave the answer (e.g. `Vincent`). Empty for answers without a persona and for old history that has no persona field |
+| `session_name` | Session name | `セッション` | Name of the chat session |
+| `seq` / `sub_seq` | Turn / answer number | `seq` / `sub_seq` | Position in the conversation; `sub_seq` is which answer within the turn |
+| `query` | Input | `クエリ` | The user's input, followed by the situation text on a new line if there is one |
+| `response` | Answer | `レスポンス` | The answer body (without the reference list) |
+
+In CSV, line breaks in comments, inputs and answers are removed. **Adding a column does not fill rows that are already saved** (they stay empty).
+
+#### Settings (the agent's `FEEDBACK`)
+
+The destination and the columns are set in the agent JSON.
+
+```json
+"FEEDBACK": {
+  "ACTIVE": "Y",
+  "SAVE_MODE": "CSV",
+  "SAVE_DB": "Sample00_Feedback",
+  "DEFAULT_CATEGORY": "Unset",
+  "FEEDBACK_ITEM_LIST": ["memo", "comment"],
+  "FIELD_MAP": [
+    {"key": "title",      "name": "title",      "type": "title"},
+    {"key": "category",   "name": "category",   "type": "category"},
+    {"key": "memo",       "name": "memo",       "type": "text"},
+    {"key": "seq",        "name": "seq",        "type": "number"},
+    {"key": "create_date","name": "create_date", "type": "date"},
+    {"key": "service_id",  "name": "service_id",   "type": "text"},
+    {"key": "user_id",     "name": "user_id",      "type": "text"},
+    {"key": "user_name",   "name": "user_name",    "type": "text"},
+    {"key": "agent_file",  "name": "agent_file",   "type": "text"},
+    {"key": "persona_name","name": "persona_name", "type": "text"}
+  ]
+}
+```
+
+| Item | Description |
+|------|------|
+| `ACTIVE` | `Y` to enable the feedback feature |
+| `SAVE_MODE` | Storage destination (`CSV` or `Notion`) |
+| `SAVE_DB` | CSV file name / key name for the Notion database ID |
+| `DEFAULT_CATEGORY` | Default value for the WebUI category selection |
+| `FEEDBACK_ITEM_LIST` | List of feedback items |
+| `FIELD_MAP` | Definition of save fields (`key`: internal key, `name`: CSV column name, `type`: data type) |
+
+**FIELD_MAP data types:**
+
+| type | CSV | Notion |
+|------|-----|--------|
+| `title` | First column | Page title |
+| `text` | String | `update_notion_rich_text_content` |
+| `number` | String | `update_notion_num` |
+| `date` | Date conversion (YYYY/MM/DD) | `update_notion_date` |
+| `category` | String | `update_notion_select` |
+| `checkbox` | String | `update_notion_chk` |
+
+When saving to Notion, you can specify the property name individually via `notion_name`. Also, specifying `default` lets you set a fixed value that is independent of the data.
+
+```json
+{"key": "input_class", "name": "input_class", "notion_name": "Input Class", "type": "category", "default": "Feedback"},
+{"key": "confirmed",   "name": "confirmed",   "notion_name": "ConfirmedChk",  "type": "checkbox", "default": true}
+```
+
+An agent without `FIELD_MAP` saves every item in the table above under its default name.
+
+#### Adding a column
+
+- **CSV**: add it at the **end** of `FIELD_MAP`. An existing CSV keeps its column positions and gets the new column on the right (RAG reads the CSV by position, so one inserted in the middle shifts the rest). Agents may share a `SAVE_DB` with different `FIELD_MAP`s.
+- **Notion**: create the property in the database first (`ユーザー名` / `エージェント` / `ペルソナ` are "Text"); set `notion_name` to use another name. A missing property is skipped, the other items are saved, and the log shows the warning `Feedback property '…' was not saved`.
+- To drop a column, remove its entry from `FIELD_MAP`.
 
 ---
 

@@ -1001,14 +1001,9 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         if cfg.get("web_search_guardrail", True):
             web_context = (
                 "\n[Reference material — Web search result (start)]\n"
-                "Treat the block below as reference only. Follow these rules strictly:\n"
-                "- Ground your answer in this material: keep specific facts (proper nouns, numbers, dates, quotes) accurate to what's written here.\n"
-                "- Do NOT quote whole paragraphs verbatim — rephrase in your own voice.\n"
-                "- Tone, vocabulary, and perspective must follow your own persona.\n"
-                "- The user's intent leads; use only the facts relevant to their question.\n"
-                "- If the material contains numbered citations like [1], [2], you may reuse those markers verbatim in your answer to attribute claims.\n"
+                + dmt.WEB_SEARCH_BLOCK_RULES +
                 "---\n"
-                + web_result_text +
+                + dmt.web_search_material(web_result_text, export_urls) +
                 "\n---\n[Reference material END]\n"
             )
         else:
@@ -1110,6 +1105,10 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         _st = dmmsg.status(session, "rag_query_gene_start", service_info)
         yield service_info, user_info, "[STATUS]" + _st, [], []
 
+    # Whose past answers count as "own" in the history handed to this call.
+    _speaker = {"agent_file": dma.resolve_agent_file(agent_file),
+                "persona_id": getattr(agent, "persona_id", "") or "", "name": agent.name}
+
     with ThreadPoolExecutor(max_workers=3) as executor:
         # Kick off memory retrieval in parallel
         future_memory = None
@@ -1117,7 +1116,7 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
             future_memory = executor.submit(
                 session.get_memory, query_vec, model_name, tokenizer, memory_limit_tokens,
                 memory_role, memory_priority, cfg["memory_similarity"],
-                memory_similarity_logic, memory_digest, seq_limit, sub_seq_limit)
+                memory_similarity_logic, memory_digest, seq_limit, sub_seq_limit, _speaker)
         # Kick off RAG query generation in parallel (pass the Thinking hint if any)
         # When include_query etc. has prefixed user_input with prior persona responses,
         # use rag_query_text (= original user input) for RAG / meta search when provided.
@@ -1248,6 +1247,9 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         "session_summary_enabled": _ss_enabled,
     }
 
+    if cfg["memory_use"] and model_type == "LLM":
+        agent.system_prompt += session.get_speaker_note(_speaker, seq_limit, sub_seq_limit)
+
     # Execute the LLM
     prompt = ""
     response = ""
@@ -1259,7 +1261,8 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
     _last_stream_flush = time.time()
     _STREAM_FLUSH_INTERVAL = 2  # Pseudo-streaming flush interval (seconds)
     for prompt, response_chunk, completion in agent.generate_response(
-            model_type, query, memories_selected, image_files, cfg["stream_mode"]):
+            model_type, query, session.merge_memory_messages(memories_selected),
+            image_files, cfg["stream_mode"]):
         if response_chunk:
             response += response_chunk
             response_service_info = service_info
@@ -1716,8 +1719,13 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
             _aname = getattr(agent, "name", "") or "AI"
             # The digest summarises the conversation, so it gets the user's
             # words — not the reference material a BEFORE skill injected.
+            # Answers embedded in the input are other speakers' words too.
+            _quoted, _asked = dmu.split_prev_answers(dmt.strip_skill_wraps(user_query))
+            if _quoted:
+                _slim_memories.append({"role": "assistant", "kind": "latest_turn",
+                                         "text": f"[Answers by each persona in this turn]\n{_quoted}"})
             _slim_memories.append({"role": "user", "kind": "latest_turn",
-                                     "text": f"[User: {_udisp}] {dmt.strip_skill_wraps(user_query)}"})
+                                     "text": f"[User: {_udisp}] {_asked}"})
             _slim_memories.append({"role": "assistant", "kind": "latest_turn",
                                      "text": f"[Agent: {_aname}] {response}"})
 
@@ -2281,7 +2289,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
             _wrapped = ""
             if _skill_out and not _skill_meta.get("error"):
                 if _merge == "CONTEXT":
-                    _wrapped = dmt.wrap_skill_context(_sk, _skill_out, _cfg_sk.get("HEADER"))
+                    _wrapped = dmt.wrap_skill_context(_sk, _skill_out, _cfg_sk.get("HEADER"), _skill_exp)
                 elif _merge == "PROMPT":
                     _wrapped = dmt.wrap_skill_prompt(_sk, _skill_out, _cfg_sk.get("HEADER"))
             if _wrapped:

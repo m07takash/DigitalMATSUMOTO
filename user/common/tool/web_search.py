@@ -39,16 +39,38 @@ def build_web_search_text(query, thinking_query="", digest_text="",
     """
     ref = ""
     if digest_text:
-        ref += "\n\n[参考]これまでの会話:\n" + digest_text
+        # The digest carries the speakers' judgements; searched for as they
+        # stand, they come back as if the web had confirmed them.
+        ref += ("\n\n[参考]これまでの会話（用語や指示語を補うためだけのもの。"
+                "ここにある意見や評価は引き継がない）:\n" + dmu.strip_digest_header(digest_text))
     if situation_prompt:
         ref += "\n\n[参考]今の状況:\n" + situation_prompt
     if thinking_query:
-        text = "検索して欲しい内容:\n" + thinking_query + "\n\n[参考]元の質問:\n" + query + ref
+        text = ("検索して欲しい内容:\n" + thinking_query
+                + "\n\n[参考]元の質問（質問には答えず、関連する事実だけを集める）:\n" + query + ref)
     elif ref:
         text = "検索して欲しい内容:\n" + query + ref
     else:
         text = query
     return text + _date_note(situation_support)
+
+
+# The search step only gathers material; the agent does the thinking. Asked
+# "what do you think of X", an engine answers with its own opinion, and that
+# opinion then reaches the agent as evidence.
+_OBJECTIVE_INSTRUCTION = (
+    "あなたの役割は、Web上の関連情報を客観的に集めて伝えることです。\n"
+    "- 書くのは、報道・公表された事実だけ（出来事、日時、数値、発言者と発言内容、発表元）。\n"
+    "- あなた自身の意見、評価、予測、助言、結論は書かない。入力が意見や判断を求めていても、それには答えず、判断の材料になる事実を集める。\n"
+    "- 記事や専門家の見解・予測を載せるときは、誰の見解かを必ず書く。\n"
+    "- 情報源どうしで食い違う点は、どちらかに寄せず両方を書く。\n"
+    "- 情報が十分か不十分かの判定や、追加調査の提案はしない。\n"
+    "- 媒体名と、分かる範囲で公開日時を書く。"
+)
+
+
+def _search_system_prompt(configured: str) -> str:
+    return f"{configured}\n{_OBJECTIVE_INSTRUCTION}" if configured else _OBJECTIVE_INSTRUCTION
 
 
 def _date_note(situation_support: str) -> str:
@@ -100,7 +122,7 @@ def WebSearch_PerplexityAI(service_info, user_info, session_id, session_name, ag
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": _search_system_prompt(system_prompt)},
             {
                 "role": "user",
                 "content": user_prompt + "\n" + input,
@@ -143,7 +165,7 @@ def WebSearch_OpenAI(service_info, user_info, session_id, session_name, agent_fi
         model=model,
         tools=[{"type": "web_search_preview"}],
         input=user_prompt + "\n" + input,
-        instructions=system_prompt,
+        instructions=_search_system_prompt(system_prompt),
     )
 
     response_text = ""
@@ -197,7 +219,7 @@ def WebSearch_AzureOpenAI(service_info, user_info, session_id, session_name, age
         model=model,
         tools=[{"type": "web_search"}],
         input=user_prompt + "\n" + input,
-        instructions=system_prompt,
+        instructions=_search_system_prompt(system_prompt),
     )
 
     response_text = ""
@@ -271,7 +293,7 @@ def WebSearch_Bedrock(service_info, user_info, session_id, session_name, agent_f
         model=model,
         tools=[web_search_tool],
         input=user_prompt + "\n" + input,
-        instructions=system_prompt,
+        instructions=_search_system_prompt(system_prompt),
         store=False,
     )
 
@@ -318,6 +340,7 @@ def WebSearch_Google(service_info, user_info, session_id, session_name, agent_fi
         model=model,
         contents=user_prompt + "\n" + input,
         config=types.GenerateContentConfig(
+            system_instruction=_search_system_prompt(""),
             tools=[types.Tool(google_search=types.GoogleSearch())],
         ),
     )
@@ -360,7 +383,7 @@ def WebSearch_Claude(service_info, user_info, session_id, session_name, agent_fi
     response = client.messages.create(
         model=model,
         max_tokens=max_tokens,
-        system=system_prompt,
+        system=_search_system_prompt(system_prompt),
         tools=[{"type": "web_search_20260209", "name": "web_search"}],
         messages=[{"role": "user", "content": user_prompt + "\n" + input}],
     )

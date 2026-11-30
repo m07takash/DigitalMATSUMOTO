@@ -707,99 +707,236 @@ class DigiMSession:
             chat_history_max_digest_dict = chat_history_active_dict[max_seq][max_sub_seq]["digest"]
         return max_seq, max_sub_seq, chat_history_max_digest_dict
 
-    # Get conversation memory (truncated by token limit)
-    def get_memory(self, query_vec, model_name, tokenizer, memory_limit_tokens, memory_role="both", memory_priority="latest", memory_similarity=False, memory_similarity_logic="cosine", memory_digest="Y", seq_limit="", sub_seq_limit=""):
-        memories_list = []
-        memories_list_final = []
-        total_tokens = 0
+    # Who produced a history row, as (agent_file, persona_id). persona_id is
+    # None on rows written before personas existed.
+    @staticmethod
+    def _row_speaker(setting):
+        import DigiM_Agent as _dma
+        return (_dma.resolve_agent_file(setting.get("agent_file") or ""),
+                setting.get("persona_id"))
 
-        # Speaker-name prefix for user turns only. Assistant turns are
-        # identified by the API's role field itself; the "[Agent: NAME] "
-        # prefix used to be added here as well, but the Responses API
-        # feeds prior assistant turns back to the model as its OWN prior
-        # output — the model then mimicked the prefix, leaking a literal
-        # "[Agent: NAME]" into every visible reply. Suppressing the
-        # assistant prefix stops the echo; user prefix stays useful for
-        # multi-user context.
-        def _prefix(role, name):
-            _n = (name or "").strip() or ("(unknown)" if role == "user" else "AI")
-            if role == "user":
-                return f"[User: {_n}] "
+    @classmethod
+    def _is_own_row(cls, setting, speaker):
+        agent_file, persona_id = cls._row_speaker(setting)
+        me_file, me_persona = speaker["agent_file"], speaker.get("persona_id") or ""
+        if agent_file != me_file:
+            return False
+        if persona_id is None and me_persona:
+            return setting.get("name", "") == speaker.get("name", "")
+        return (persona_id or "") == me_persona
+
+    # Rows of one turn that take part in memory, in sub_seq order.
+    # A chain's parallel personas are flagged memory_flg="N" automatically, not
+    # by the user, so a caller that can attribute them gets them back.
+    @staticmethod
+    def _memory_rows(turn, with_personas):
+        rows = []
+        for k in sorted((k for k in turn if k != "SETTING"), key=int):
+            v = turn[k]
+            st = v.get("setting") or {}
+            if st.get("memory_flg", "Y") == "N" and not (
+                    with_personas and st.get("chain_role") == "persona"):
+                continue
+            rows.append((k, v))
+        return rows
+
+    def _memory_entry(self, seq, sub_seq, part, kind, role, text, query_vec, similarity, logic):
+        vec_text, similarity_prompt = [], 0
+        if similarity:
+            vec_text = self.get_vec_file(seq, sub_seq, "query" if kind == "user" else
+                                         ("response" if kind == "assistant" else kind))
+            similarity_prompt = dmu.calculate_similarity_vec(query_vec, vec_text, logic)
+        token = part["query"]["token"] if kind == "user" else part["token"]
+        return {"seq": seq, "sub_seq": sub_seq, "type": kind, "role": role,
+                "timestamp": part["timestamp"], "token": token,
+                "similarity_prompt": similarity_prompt, "text": text, "vec_text": vec_text}
+
+    # One turn as memory entries. With a speaker, only that speaker's own
+    # answers keep role=assistant: an API feeds assistant messages back as the
+    # model's OWN output, so another persona's answer sent that way is owned
+    # and apologised for. Everyone else becomes a labelled user-role record.
+    # Own answers carry no label — the model mimics one into its reply.
+    def _memory_turn(self, seq, turn, speaker, memory_role, query_vec, similarity, logic):
+        u_info = (turn.get("SETTING") or {}).get("user_info") or {}
+        user_name = (u_info.get("NAME") or u_info.get("USER_ID") or "").strip() or "(unknown)"
+        rows = self._memory_rows(turn, with_personas=speaker is not None)
+        answers = [(k, v) for k, v in rows if v["response"]["role"] == "assistant"]
+        has_persona = any((v.get("setting") or {}).get("chain_role") == "persona" for _, v in answers)
+        multi = speaker is not None and (
+            has_persona or len({self._row_speaker(v.get("setting") or {}) for _, v in answers}) > 1)
+
+        def _user(k, v):
+            text = v["prompt"]["query"]["text"] or ""
+            if speaker is not None:
+                quoted, question = dmu.split_prev_answers(text)
+                if quoted:
+                    text = f"[他の人の回答の引用 — ユーザー自身の発言ではない]\n{quoted}\n\n[User: {user_name}] {question}"
+                    return self._memory_entry(seq, k, v["prompt"], "user", "user", text,
+                                              query_vec, similarity, logic)
+            return self._memory_entry(seq, k, v["prompt"], "user", "user",
+                                      f"[User: {user_name}] {text}", query_vec, similarity, logic)
+
+        def _answer(k, v):
+            st = v.get("setting") or {}
+            text = dmu.strip_display_only_sections(v["response"]["text"] or "")
+            own = speaker is None or self._is_own_row(st, speaker)
+            if not own:
+                kind = "のまとめ" if has_persona and st.get("chain_role") != "persona" else "の発言"
+                text = f"[{st.get('name') or 'AI'} {kind} — あなたの発言ではない]\n{text}"
+            entry = self._memory_entry(seq, k, v["response"], "assistant",
+                                       "assistant" if own else "user", text,
+                                       query_vec, similarity, logic)
+            # Dropped first when the turn does not fit: the summary covers it.
+            entry["_droppable"] = not own and st.get("chain_role") == "persona"
+            return entry
+
+        want_user, want_answer = memory_role in ("both", "user"), memory_role in ("both", "assistant")
+        entries = []
+        if not multi:
+            for k, v in rows:
+                if want_user and v["prompt"]["role"] == "user":
+                    entries.append(_user(k, v))
+                if want_answer and v["response"]["role"] == "assistant":
+                    entries.append(_answer(k, v))
+            return entries
+
+        # Later steps' prompts are assembled from the answers above them, so
+        # only the first one is what the user actually said.
+        first = next(((k, v) for k, v in rows if v["prompt"]["role"] == "user"), None)
+        if want_user and first:
+            entries.append(_user(*first))
+        if want_answer:
+            i = 0
+            while i < len(answers):
+                st = answers[i][1].get("setting") or {}
+                block = [answers[i]]
+                if st.get("chain_role") == "persona":
+                    while i + len(block) < len(answers):
+                        nx = answers[i + len(block)][1].get("setting") or {}
+                        if nx.get("chain_role") != "persona" or nx.get("chain_index") != st.get("chain_index"):
+                            break
+                        block.append(answers[i + len(block)])
+                i += len(block)
+                # Parallel personas did not see each other, so own comes first.
+                block.sort(key=lambda r: not self._is_own_row(r[1].get("setting") or {}, speaker))
+                entries.extend(_answer(k, v) for k, v in block)
+        return entries
+
+    # System-prompt note naming whose words the history holds ("" when nobody
+    # else has spoken in this session).
+    def get_speaker_note(self, speaker, seq_limit="", sub_seq_limit=""):
+        history = self.extract_history_by_keys(self.chat_history_active_dict, seq_limit, sub_seq_limit)
+        own = others = False
+        for turn in history.values():
+            if (turn.get("SETTING") or {}).get("MEMORY_FLG", "Y") == "N":
+                continue
+            for _, v in self._memory_rows(turn, with_personas=True):
+                if v["response"]["role"] != "assistant":
+                    continue
+                if self._is_own_row(v.get("setting") or {}, speaker):
+                    own = True
+                else:
+                    others = True
+        if not others:
             return ""
+        me = speaker.get("name") or "AI"
+        return (f"\n\n【この会話の参加者】\nあなたは「{me}」です。role=assistant の発言だけがあなた自身の過去の発言です。"
+                + ("" if own else f"この会話で「{me}」が発言するのは今回が初めてです。"
+                                  "自分の過去の発言があったかのように話さないでください。")
+                + "他の人の発言に触れるときは、その人の名前を挙げてください。")
 
+    # Neighbouring entries of one role go out as one message, so user and
+    # assistant alternate for the engines that expect it.
+    @staticmethod
+    def merge_memory_messages(memories):
+        merged = []
+        for m in memories:
+            if merged and merged[-1]["role"] == m["role"]:
+                merged[-1]["text"] += "\n\n" + m["text"]
+            else:
+                merged.append({"role": m["role"], "text": m["text"]})
+        return merged
+
+    # Get conversation memory (truncated by token limit)
+    # speaker: {"agent_file", "persona_id", "name"} of whoever is about to answer.
+    # Without it every answer is taken as the caller's own.
+    def get_memory(self, query_vec, model_name, tokenizer, memory_limit_tokens, memory_role="both", memory_priority="latest", memory_similarity=False, memory_similarity_logic="cosine", memory_digest="Y", seq_limit="", sub_seq_limit="", speaker=None):
         # Pick history items to inject into memory from the active chat history
         chat_history_active_dict = self.extract_history_by_keys(self.chat_history_active_dict, seq_limit, sub_seq_limit)
+        if not chat_history_active_dict:
+            return []
 
-        if chat_history_active_dict:
-            # Get the latest digest
-            if memory_digest == "Y":
-                chat_history_digest_dict = {}
-                if seq_limit or sub_seq_limit:
-                    max_seq, max_sub_seq, chat_history_digest_dict = self.get_history_digest(seq_limit, sub_seq_limit)
-                else:
-                    max_seq, max_sub_seq, chat_history_digest_dict = self.get_history_max_digest()
-                if chat_history_digest_dict:
-                    # If under the token limit, include the digest
-                    total_tokens += chat_history_digest_dict["token"]
-                    if total_tokens <= memory_limit_tokens:
-                        chat_history_digest_dict["vec_text"] = []
-                        similarity_prompt = 0
-                        if memory_similarity:
-                            chat_history_digest_dict["vec_text"] = self.get_vec_file(max_seq, max_sub_seq, "digest")
-                            similarity_prompt = dmu.calculate_similarity_vec(query_vec, chat_history_digest_dict["vec_text"], memory_similarity_logic)
-                        memories_list.append({"seq": max_seq, "sub_seq": max_sub_seq, "type": "digest", "role": chat_history_digest_dict["role"], "timestamp": chat_history_digest_dict["timestamp"], "token": chat_history_digest_dict["token"], "similarity_prompt": similarity_prompt, "text": chat_history_digest_dict["text"], "vec_text": chat_history_digest_dict["vec_text"]})
+        def _ts(value):
+            try:
+                return datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
+            except ValueError:
+                return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S")
 
-            # Collect each entry (seq with MEMORY_FLG="N" or sub_seq with setting.memory_flg="N" is excluded from memory; display remains)
-            for k, v in chat_history_active_dict.items():
-                if v.get("SETTING", {}).get("MEMORY_FLG", "Y") == "N":
-                    continue
-                # Per-seq speaker identification: user_info.NAME (falls back to USER_ID when absent)
-                _u_info = v.get("SETTING", {}).get("user_info") or {}
-                _user_disp = (_u_info.get("NAME") or _u_info.get("USER_ID") or "").strip()
-                for k2, v2 in v.items():
-                    if k2 != "SETTING":
-                        if v2.get("setting", {}).get("memory_flg", "Y") == "N":
-                            continue
-                        similarity_prompt = 0
-                        v2["prompt"]["query"]["vec_text"] = []
-                        v2["response"]["vec_text"] = []
-                        if memory_role in ["both", "user"]:
-                            if v2["prompt"]["role"] == "user":
-                                if memory_similarity:
-                                    v2["prompt"]["query"]["vec_text"] = self.get_vec_file(k, k2, "query")
-                                    similarity_prompt = dmu.calculate_similarity_vec(query_vec, v2["prompt"]["query"]["vec_text"], memory_similarity_logic)
-                                _utxt = _prefix("user", _user_disp) + (v2["prompt"]["query"]["text"] or "")
-                                memories_list.append({"seq": k, "sub_seq": k2, "type": v2["prompt"]["role"], "role": v2["prompt"]["role"], "timestamp": v2["prompt"]["timestamp"], "token": v2["prompt"]["query"]["token"], "similarity_prompt": similarity_prompt, "text": _utxt, "vec_text": v2["prompt"]["query"]["vec_text"]})
-                        if memory_role in ["both", "assistant"]:
-                            if v2["response"]["role"] == "assistant":
-                                if memory_similarity:
-                                    v2["response"]["vec_text"] = self.get_vec_file(k, k2, "response")
-                                    similarity_prompt = dmu.calculate_similarity_vec(query_vec, v2["response"]["vec_text"], memory_similarity_logic)
-                                _agent_name = (v2.get("setting") or {}).get("name", "")
-                                _atxt = _prefix("assistant", _agent_name) + dmu.strip_display_only_sections(v2["response"]["text"] or "")
-                                memories_list.append({"seq": k, "sub_seq": k2, "type": v2["response"]["role"], "role": v2["response"]["role"], "timestamp": v2["response"]["timestamp"], "token": v2["response"]["token"], "similarity_prompt": similarity_prompt, "text": _atxt, "vec_text": v2["response"]["vec_text"]})
+        # The limit drops whole turns: dropping single messages could leave an
+        # answer without its question.
+        units = []
 
-            # Sort each entry by priority
-            if memory_priority == "latest":
-                memories_list_priority = sorted(memories_list, key=lambda x: datetime.strptime(x["timestamp"], "%Y-%m-%d %H:%M:%S.%f"), reverse=True)
-            elif memory_priority == "oldest":
-                memories_list_priority = sorted(memories_list, key=lambda x: datetime.strptime(x["timestamp"], "%Y-%m-%d %H:%M:%S.%f"))
-            elif memory_similarity and memory_priority == "similar":
-                memories_list_priority = sorted(memories_list, key=lambda x: x["similarity_prompt"])
-            else :
-                memories_list_priority = memories_list
+        # Get the latest digest
+        if memory_digest == "Y":
+            if seq_limit or sub_seq_limit:
+                max_seq, max_sub_seq, digest = self.get_history_digest(seq_limit, sub_seq_limit)
+            else:
+                max_seq, max_sub_seq, digest = self.get_history_max_digest()
+            if digest:
+                role, text = digest["role"], digest["text"]
+                if speaker is not None:
+                    # Nobody's words: as an assistant message it read as the
+                    # speaker's own conclusions.
+                    role = "user"
+                    text = "[ここまでの要約メモ — 誰の発言でもない]\n" + dmu.strip_digest_header(text)
+                units.append([self._memory_entry(max_seq, max_sub_seq, digest, "digest", role, text,
+                                                 query_vec, memory_similarity, memory_similarity_logic)])
 
-            # Build conversation memory while staying under the token limit
-            memories_list_selected = []
-            for memory_list_priority in memories_list_priority:
-                total_tokens += memory_list_priority["token"]
-                if total_tokens <= memory_limit_tokens:
-                    memories_list_selected.append(memory_list_priority)
+        # Collect each turn (seq with MEMORY_FLG="N" or sub_seq with setting.memory_flg="N" is excluded from memory; display remains)
+        for k, v in chat_history_active_dict.items():
+            if (v.get("SETTING") or {}).get("MEMORY_FLG", "Y") == "N":
+                continue
+            entries = self._memory_turn(k, v, speaker, memory_role, query_vec,
+                                        memory_similarity, memory_similarity_logic)
+            if entries:
+                units.append(entries)
 
-            # Finally, sort by timestamp
-            memories_list_final = sorted(memories_list_selected, key=lambda x: datetime.strptime(x["timestamp"], "%Y-%m-%d %H:%M:%S.%f"))
+        # Sort by priority
+        if memory_priority == "latest":
+            ordered = sorted(units, key=lambda u: _ts(u[-1]["timestamp"]), reverse=True)
+        elif memory_priority == "oldest":
+            ordered = sorted(units, key=lambda u: _ts(u[0]["timestamp"]))
+        elif memory_similarity and memory_priority == "similar":
+            ordered = sorted(units, key=lambda u: min(e["similarity_prompt"] for e in u))
+        else:
+            ordered = units
 
-        return memories_list_final
+        # Build conversation memory while staying under the token limit
+        total_tokens, selected = 0, []
+        for unit in ordered:
+            kept = unit
+            tokens = sum(e["token"] for e in kept)
+            if total_tokens + tokens > memory_limit_tokens:
+                kept = [e for e in unit if not e.get("_droppable")]
+                tokens = sum(e["token"] for e in kept)
+                if len(kept) == len(unit) or total_tokens + tokens > memory_limit_tokens:
+                    # A first turn too big for the limit would leave no
+                    # conversation at all, so keep what fits, latest first.
+                    if not any(e["type"] != "digest" for u in selected for e in u):
+                        room, part = memory_limit_tokens - total_tokens, []
+                        for e in reversed(unit):
+                            if e["token"] <= room:
+                                room -= e["token"]
+                                part.insert(0, e)
+                        if part:
+                            selected.append(part)
+                    break
+            total_tokens += tokens
+            selected.append(kept)
+
+        # Finally, put the turns back in chronological order
+        selected.sort(key=lambda u: _ts(u[0]["timestamp"]))
+        return [{k: v for k, v in e.items() if k != "_droppable"} for u in selected for e in u]
 
     # Save vector data into the session folder
     # Query vectors exist only to place markers on the Analytics scatter, so

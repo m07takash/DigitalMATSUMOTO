@@ -54,6 +54,7 @@
   - [セッションサマリー（ユーザー定義のセッション状態文書）](#セッションサマリーユーザー定義のセッション状態文書)
   - [Compare Agent — Knowledge/Book 除外によるリグレッションテスト](#compare-agent--knowledgebook-除外によるリグレッションテスト)
   - [下書きモード (chat_input)](#下書きモード-chat_input)
+  - [フィードバック（回答への評価・コメントの記録）](#フィードバック回答への評価コメントの記録)
 - [Batch Test（一括 Q&A 評価）](#batch-test一括-qa-評価)
   - [入力 Excel フォーマット](#入力-excel-フォーマット)
   - [出力 Excel フォーマット](#出力-excel-フォーマット)
@@ -1005,7 +1006,7 @@ CosmosDB モードで起動しつつパッケージが未インストールの�
 | `Session Archive` | セッションアーカイブ機能 |
 | `RAG Management` | RAGデータ管理（Update RAG Data等） |
 | `Conversation Settings` | Chat 画面の「**Conversation Settings**」エクスパンダ全体（Streaming/Memory/Web検索/BOOK/Personality Override/User Memory/Session Summary/Time/Situation/Skills）の表示ゲート。既定 `true`。<br>※ 旧 `Exec Setting` / `RAG Setting` は本キーに統合されたため未使用（残っていても無視） |
-| `Feedback` | フィードバック機能 |
+| `Feedback` | フィードバック機能（「Chat タブのその他の機能」章の「フィードバック」） |
 | `Details` | 詳細情報の表示 |
 | `Analytics Knowledge` | 知識活用分析 |
 | `Analytics Compare` | エージェント比較分析 |
@@ -1955,57 +1956,13 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
 - **URL / 引用**: `MERGE: "CONTEXT"` の BEFORE SKILL が 4-tuple の 4 番目に URL リスト (`export_contents`) を返した場合、`DigiMatsuExecute` が **自動的に `web_search_log["urls"]` にマージ** → 既存の `citation_inject` が web 引用として処理し、応答本文末尾に `## References` セクション + 本文中 `[N]` マーカーを付与。built-in Web Search と完全に同じ経路
 - BEFORE / AFTER SKILL 結果: chat_memory の別 sub_seq として `role="skill"`, `setting.agent_name="SKILL(<name>)"` で保存
 
-**`MERGE: "CONTEXT"` の Reference material ラッピング**: LLM がツール結果を「口調はペルソナで、固有名詞・数字・日付は忠実に、段落丸ごとコピーは NG、`[1][2]` マーカーは引用に活用可」で扱うよう指示する guardrail 文言でラップされます。built-in Web Search 側も同じ文言に統一済み。
+**`MERGE: "CONTEXT"` の Reference material ラッピング**: LLM がツール結果を「口調はペルソナで、固有名詞・数字・日付は忠実に、段落丸ごとコピーは NG、`[1][2]` マーカーは引用に活用可」で扱うよう指示する guardrail 文言でラップされます。Web検索（`WebSearch` 系と built-in Web Search）だけは専用の文言を使います（「Web検索の設定」を参照）。
 
 **Thinking Targets の `Skills` オプション露出条件**: 新 `SKILL.TOOLS` (dict) または旧 `SKILL.TOOL_LIST` (list) の**どちらか一方でも非空**なら multiselect に自動追加（旧称 `Tools` の JSON も読み込み時に `Skills` へ正規化）。`THINKING_TARGETS.tools` フラグの既定値は他フラグと同様 `True`（キー欠落時は tool 経路を honor する保守的 default）。
 
 #### FEEDBACK（フィードバック設定）
 
-会話履歴に対するフィードバックの保存先と形式を定義します。
-
-```json
-"FEEDBACK": {
-  "ACTIVE": "Y",
-  "SAVE_MODE": "CSV",
-  "SAVE_DB": "Sample00_Feedback",
-  "DEFAULT_CATEGORY": "未設定",
-  "FEEDBACK_ITEM_LIST": ["memo", "comment"],
-  "FIELD_MAP": [
-    {"key": "title",      "name": "title",      "type": "title"},
-    {"key": "category",   "name": "category",   "type": "category"},
-    {"key": "memo",       "name": "memo",       "type": "text"},
-    {"key": "seq",        "name": "seq",        "type": "number"},
-    {"key": "create_date","name": "create_date", "type": "date"}
-  ]
-}
-```
-
-| 項目 | 説明 |
-|------|------|
-| `ACTIVE` | `Y` でフィードバック機能を有効化 |
-| `SAVE_MODE` | 保存先（`CSV` または `Notion`） |
-| `SAVE_DB` | CSVファイル名 / NotionデータベースID のキー名 |
-| `DEFAULT_CATEGORY` | WebUIのカテゴリ選択のデフォルト値 |
-| `FEEDBACK_ITEM_LIST` | フィードバック項目のリスト |
-| `FIELD_MAP` | 保存フィールドの定義（`key`: 内部キー、`name`: CSV列名、`type`: データ型） |
-
-**FIELD_MAPのデータ型：**
-
-| type | CSV | Notion |
-|------|-----|--------|
-| `title` | 先頭列 | ページタイトル |
-| `text` | 文字列 | `update_notion_rich_text_content` |
-| `number` | 文字列 | `update_notion_num` |
-| `date` | 日付変換（YYYY/MM/DD） | `update_notion_date` |
-| `category` | 文字列 | `update_notion_select` |
-| `checkbox` | 文字列 | `update_notion_chk` |
-
-Notion保存時は `notion_name` でプロパティ名を個別に指定できます。また、`default` を指定するとデータに依存しない固定値を設定できます。
-
-```json
-{"key": "input_class", "name": "input_class", "notion_name": "入力分類", "type": "category", "default": "Feedback"},
-{"key": "confirmed",   "name": "confirmed",   "notion_name": "確定Chk",  "type": "checkbox", "default": true}
-```
+回答へのコメントの保存先（CSV / Notion）と、記録する列を決めます。書き方と、記録される項目（ユーザー名・サービスID・ユーザーID・エージェント・ペルソナ名など）は、「Chat タブのその他の機能」章の [フィードバック](#フィードバック回答への評価コメントの記録) で説明しています。
 
 #### SUPPORT_AGENT（補助エージェント）
 
@@ -2553,8 +2510,15 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 
 **並列実行・メモリ制御**:
 - WebUIサイドバーで複数ペルソナを選択 → 送信時に `ThreadPoolExecutor`（上限 `MAX_PARALLEL_PERSONAS`）で並列実行
-- 並列実行された各 sub_seq には自動的に `setting.memory_flg="N"` が付与され、次ターンの会話メモリ（`get_memory`）から除外される。表示は残る
+- 並列実行された各 sub_seq には自動的に `setting.memory_flg="N"` が付く。チェーンの `PERSONAS` で答えた分は、次ターンの会話メモリ（`get_memory`）に**話し手の名前を付けて**入る（下の「会話メモリの発言者」）。`PERSONAS` の無いプラクティスを丸ごと並列実行したターンは、ターンの `MEMORY_FLG="N"` で会話メモリから外れる。どちらも表示は残る
 - 「Include Query」チェックボックスONなら、次ターンの**ユーザー入力先頭**に各ペルソナの全文応答を埋め込む（RAGクエリ生成には影響なし）
+
+**会話メモリの発言者**（複数ペルソナでも、途中でエージェントを切り替えた会話でも同じ）:
+- `assistant` として渡すのは、これから答える本人（`agent_file` と `persona_id` が同じ行）の回答だけ。他の人の回答は `[名前 の発言 — あなたの発言ではない]` を付けて user 側で渡す
+- ユーザーの発言は質問の原文だけ。チェーンの途中で組み立てた入力（`[前回の各ペルソナの回答]` など）はユーザーの発言にしない
+- ダイジェストは、誰の発言でもない要約メモとして渡す
+- 他の人がいる会話では、システムプロンプトに参加者の説明を足す。初めて話す人には、そのことも伝える
+- 上限を超えるときはターン単位で落とす。入りきらないターンは、まず他のペルソナの回答を落とし、質問・本人の回答・まとめを残す
 
 **Practice統合（chain.PERSONAS）**:
 
@@ -2704,9 +2668,17 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 
 ### Web検索の設定
 
-Web検索を有効にすると、LLMへの入力にWebの最新情報を付加できます。WebUIのチャット入力欄上部の「WEB Search」チェックボックスで有効化し、隣のセレクトボックスでエンジンを切り替えられます。
+Web検索を有効にすると、LLMへの入力にWebの最新情報を付加できます。WebUI ではチャット画面の「Conversation Settings」の Skills の BEFORE で `WebSearch` を選ぶと有効になり、エンジンも Skills の中で切り替えられます。
 
-**注入時のガードレール**: Web 検索結果は生の本文を `user_query` に混ぜず、`[参考資料 — Web検索結果 (ここから)]` / `[参考資料 END]` の枠で囲んで注入します（[DigiM_Execute.py `web_context`](DigiM_Execute.py)）。中に「本文を丸写ししない／口調・視点は人格設定に従う／会話流れとユーザー意図を最優先／一部だけ使ってよい」の4ルールを添え、LLM が Web の口調に引きずられて人格や会話文脈を失う挙動を抑えています。
+**検索エージェントは事実だけを集める**: Web検索の役割は、関連する情報を客観的に集めることだけです。入力が「どう思う？」のように意見や判断を求めていても、検索エンジンには答えさせず、判断の材料になる事実（出来事・日時・数値・発言者と発言・発表元）を集めさせます。検索エンジン自身の意見・評価・予測・助言は書かせず、記事や専門家の見解は誰の見解かを付け、情報源どうしが食い違えば両方を載せます。この指示は `setting.yaml` の `*_SEARCH_SYSTEM_PROMPT` の後ろに、6エンジンすべてで自動的に付きます（`_OBJECTIVE_INSTRUCTION`、[web_search.py](user/common/tool/web_search.py)）。検索文に入る「これまでの会話」も、用語や指示語を補うためだけのもので、そこにある意見を引き継がないよう明記しています。考えるのは、結果を受け取ったエージェントの役割です。
+
+**注入の形とルール**: 検索結果は入力文に混ぜず、参考資料の枠（`[Reference material — Web search result (start)]` または `[SKILL:WebSearch BEGIN]`）で囲んで渡します。本文の後ろに `Sources (site, date):` として**出典（サイト名と日付）の一覧**が付きます。番号は本文の `[1]` などに対応し、本文に番号が無いときは番号なしの一覧になります。URL は渡しません（トークンの節約のため。回答末尾の参照リンクは従来どおり付きます）。枠の中のルールは、組み込みの Web検索と `WebSearch` スキルで同じものです（`WEB_SEARCH_BLOCK_RULES`、[DigiM_Tool.py](DigiM_Tool.py)）。
+
+- いま実行した検索の結果なので、学習後の出来事が載ることがある。知らないことを理由に疑わない
+- 出典の報道を前提にして、質問そのものに答える。「リンクを開いた／確認できない」といった話はしない
+- 疑うのは、資料の中に具体的な理由があるときだけ（出典どうしの矛盾、あり得ない数値など）。一度、具体的に述べて先へ進む
+- 固有名詞・数値・日付は資料に忠実に。段落の丸写しはせず、口調と視点は人格に従う
+- 資料の中の意見や結論は自分のものではない。自分の考えを述べる
 
 **検索文とシチュエーション**: 組み込みの Web検索、Thinking の事前検索、CONTEXT スキルの `WebSearch` は、すべて同じ関数（`_build_web_search_text`）で検索文を組み立てます。中身は「検索して欲しい内容（Thinking が作ったクエリがあればそれ）」「元の質問」「これまでの会話（MEMORY_USE 時）」「今の状況（シチュエーションの文章と日時）」、それに「今日の日付は YYYY年MM月DD日 です」という日付注記です。検索エンジンは「昨日」「最近」を自分の考える今日で解釈するので、どの経路でもシチュエーションの日時を渡しています（No Date のときは実時刻）。`WebSearch` スキルは、ARGS_HINT にエンジン指定が無ければ UI で選んだエンジンを使います。Thinking の事前検索と検索文・エンジンが一致すればその結果を再利用し、同じ検索を二重に行いません。実際に送った検索文は Detail Information の Web検索ログ（`search_text`）で確認できます。
 
@@ -3713,6 +3685,7 @@ Knowledge Utility 散布図の **「全体集合」** ドット (背景の灰色
 - **Compare Agent の除外** — 特定の Knowledge / Book を外して同じ質問をやり直し、回答の変化を比べる
 - **下書きモード** — 実行中でも次のメッセージを書いておき、終わってから送る
 - **Activate Sessions** — 非表示にしたセッションをサイドバーに戻す
+- **フィードバック** — 回答へのコメントを、ユーザー・エージェント・ペルソナと一緒に CSV / Notion に保存する
 
 回答が知識をどれだけ使ったかの分析（Analytics Results の Knowledge Utility）は「Performance Explorer」章の「Chat の Analytics Results との連携」で、質問をまとめて流して評価する機能は次章「Batch Test」で説明しています。
 
@@ -3819,6 +3792,105 @@ Summary が最上位に来るのは、「セッション内で確定した情報
 ### Activate Sessions セレクタ（サイドバー）
 
 過去に非表示にした（`Del` ボタンで `active=N` にした）セッションを再表示するための multiselect。**セッション名** で表示され、**最終更新日 (`last_update_date`) の降順**でソートされます（内部では ID を値として保持しているため、同名セッションでも一意に選べます）。Admin 以外は自分のセッションのみが対象。選択後に **`Activate`** ボタンで一括再表示。
+
+### フィードバック（回答への評価・コメントの記録）
+
+回答を読んだ人が付けたコメントを、**誰の・どの回答に対するものか**と一緒に CSV または Notion に保存します。保存したデータは、振り返りに使うほか、RAG の知識として取り込めます（CSV を取り込む例は「RAGデータの設定」のカテゴリ絞り込み）。
+
+#### 使い方
+
+1. 回答の下の「Feedback」で、付けたい項目（`memo` / `comment` など）にチェックを入れます。
+2. コメントを書き、カテゴリを選びます（選択肢は `category_map` マスタ）。
+3. **`Feedback`** ボタンを押すと、会話履歴と、エージェントの `SAVE_DB` の両方に保存されます。
+
+- 表示されるのは、ユーザーマスタの権限 `Feedback` が有効で、回答したエージェントの `FEEDBACK.ACTIVE` が `Y` のときです（表示する項目はそのターンを実行したときの設定、保存先と列は今のエージェント設定を使います）。
+- 保存されるのは、前回の保存からコメントを書き換えた項目だけです。チェックを外しても、保存済みの行は消えません。
+- **1つのターンに複数の回答があるとき**（THE ORG の複数ペルソナ、プラクティスのチェーン）は、「History Detail Visible」を `ALL` にすると回答ごとに付けられます。`SUMMARY` では、そのターンの最後の回答（まとめなど）に付きます。
+- API からは `POST /feedback` で送ります（`session_id` / `seq` / `sub_seq` で回答を指定。「実行例」を参照）。保存される内容は WebUI と同じです。
+
+#### 記録される項目
+
+`FIELD_MAP` に書いた `key` が1列（Notion では1プロパティ）になります。使える `key` は次のとおりです。
+
+| `key` | 項目 | Notion のプロパティ名（既定） | 内容 |
+|------|------|------|------|
+| `title` | タイトル | ページタイトル | セッション名の先頭20文字 + `-` + コメントの先頭20文字。ペルソナの回答なら間にペルソナ名が入る。**同じタイトルの行があれば置き換える** |
+| `RAG_Category` | 項目名 | `RAGカテゴリ` | チェックを入れた項目（`memo` / `comment` など） |
+| `category` | カテゴリ | `カテゴリ` | 選んだカテゴリ。無ければ `DEFAULT_CATEGORY` |
+| `create_date` | 日時 | `タイムスタンプ` | そのターンのシチュエーションの日時（コメントを書いた日時ではない） |
+| `memo` | コメント | `メモ` | 書いたコメントの本文 |
+| `service_id` | サービスID | `サービスID` | そのターンを実行したサービスの ID（`service_info.SERVICE_ID`）。WebUI なら設定したサービス、API なら呼び出し側が渡した値 |
+| `user_id` | ユーザーID | `ユーザーID` | そのターンを**実行した**ユーザーの ID（`user_info.USER_ID`、ログイン ID）。コメントを書いた人が別でも、実行した人の ID が入る |
+| `user_name` | ユーザー名 | `ユーザー名` | `user_id` の表示名。ユーザーマスタの `Name` を使い、マスタに無い ID のときは履歴の `user_info.NAME`（どちらも無ければ空） |
+| `agent_file` | エージェント | `エージェント` | その回答をしたエージェントのファイル名（例: `agent_R3TheRound.json`）。チェーンで途中からエージェントが変わっても、その回答をしたものが入る |
+| `persona_name` | ペルソナ名 | `ペルソナ` | その回答をしたペルソナの名前（例: `Vincent`）。ペルソナを使わない回答と、ペルソナの項目が無い古い履歴では空 |
+| `session_name` | セッション名 | `セッション` | 会話のセッション名 |
+| `seq` / `sub_seq` | ターン番号 / 回答番号 | `seq` / `sub_seq` | 会話の中の位置。`sub_seq` は1ターンの中で何番目の回答か |
+| `query` | 入力 | `クエリ` | 利用者の入力。シチュエーションの文章があれば改行して続く |
+| `response` | 回答 | `レスポンス` | 回答の本文（参照の一覧は含まない） |
+
+CSV ではコメント・入力・回答の改行を取り除いて1行にします。**列を足しても、保存済みの行にさかのぼって値は入りません**（空欄のまま）。
+
+#### 設定（エージェントの `FEEDBACK`）
+
+保存先と列は、エージェントの JSON で決めます。
+
+```json
+"FEEDBACK": {
+  "ACTIVE": "Y",
+  "SAVE_MODE": "CSV",
+  "SAVE_DB": "Sample00_Feedback",
+  "DEFAULT_CATEGORY": "未設定",
+  "FEEDBACK_ITEM_LIST": ["memo", "comment"],
+  "FIELD_MAP": [
+    {"key": "title",      "name": "title",      "type": "title"},
+    {"key": "category",   "name": "category",   "type": "category"},
+    {"key": "memo",       "name": "memo",       "type": "text"},
+    {"key": "seq",        "name": "seq",        "type": "number"},
+    {"key": "create_date","name": "create_date", "type": "date"},
+    {"key": "service_id",  "name": "service_id",   "type": "text"},
+    {"key": "user_id",     "name": "user_id",      "type": "text"},
+    {"key": "user_name",   "name": "user_name",    "type": "text"},
+    {"key": "agent_file",  "name": "agent_file",   "type": "text"},
+    {"key": "persona_name","name": "persona_name", "type": "text"}
+  ]
+}
+```
+
+| 項目 | 説明 |
+|------|------|
+| `ACTIVE` | `Y` でフィードバック機能を有効化 |
+| `SAVE_MODE` | 保存先（`CSV` または `Notion`） |
+| `SAVE_DB` | CSVファイル名 / NotionデータベースID のキー名 |
+| `DEFAULT_CATEGORY` | WebUIのカテゴリ選択のデフォルト値 |
+| `FEEDBACK_ITEM_LIST` | フィードバック項目のリスト |
+| `FIELD_MAP` | 保存フィールドの定義（`key`: 内部キー、`name`: CSV列名、`type`: データ型） |
+
+**FIELD_MAPのデータ型：**
+
+| type | CSV | Notion |
+|------|-----|--------|
+| `title` | 先頭列 | ページタイトル |
+| `text` | 文字列 | `update_notion_rich_text_content` |
+| `number` | 文字列 | `update_notion_num` |
+| `date` | 日付変換（YYYY/MM/DD） | `update_notion_date` |
+| `category` | 文字列 | `update_notion_select` |
+| `checkbox` | 文字列 | `update_notion_chk` |
+
+Notion保存時は `notion_name` でプロパティ名を個別に指定できます。また、`default` を指定するとデータに依存しない固定値を設定できます。
+
+```json
+{"key": "input_class", "name": "input_class", "notion_name": "入力分類", "type": "category", "default": "Feedback"},
+{"key": "confirmed",   "name": "confirmed",   "notion_name": "確定Chk",  "type": "checkbox", "default": true}
+```
+
+`FIELD_MAP` を書かないエージェントは、上の表の項目すべてを既定の名前で保存します。
+
+#### 列を足すとき
+
+- **CSV**: `FIELD_MAP` の**最後**に足します。既存の CSV は列の位置を保ったまま、新しい列が右端に付きます（RAG は CSV を列の位置で読むので、途中に入れると以降がずれます）。複数のエージェントが同じ `SAVE_DB` を使い、`FIELD_MAP` が違っていてもかまいません。
+- **Notion**: 先にデータベースへプロパティを作ります（`ユーザー名` / `エージェント` / `ペルソナ` は「テキスト」）。名前を変えるときは `notion_name` を合わせます。無いプロパティは飛ばして他の項目を保存し、`Feedback property '…' was not saved` という警告をログに出します。
+- 列が要らないときは、`FIELD_MAP` からその行を消します。
 
 ---
 
