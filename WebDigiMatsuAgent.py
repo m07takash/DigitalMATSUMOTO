@@ -11682,6 +11682,16 @@ def main():
             _agent_maintenance()
         return
 
+    # A name saved by the background run after this tab last read the session.
+    # Only a tab still showing "New Chat" takes it, so a name being typed stays.
+    if st.session_state.pop("_session_name_stale", False):
+        _saved = (dmu.read_yaml_file(st.session_state.session.session_status_path) or {}).get("name") or ""
+        if (_saved not in ("", "New Chat") and _saved != st.session_state.session.session_name
+                and st.session_state.session.session_name in ("", "New Chat")):
+            st.session_state.session.session_name = _saved
+            st.session_state.pop("_await_session_name_until", None)
+            refresh_session_list(st.session_state.service_id, st.session_state.user_id, st.session_state.user_admin_flg)
+
     # Configure the chat session name
     if session_name := st.text_input("Chat Name:", value=st.session_state.session.session_name):
         # Rebuilding the session object reloads the whole history from the store,
@@ -13164,6 +13174,11 @@ f"nodes {_missed_n_main} / edges {_missed_e_main}."
                     # rerun below do the reload: store I/O inside a `run_every`
                     # fragment holds it open across the rerun it is requesting.
                     st.session_state._history_stale = True
+                    st.session_state._session_name_stale = True
+                    # The generated name is saved after the turn unlocks, so it
+                    # may not be there yet; _session_name_monitor waits for it.
+                    if st.session_state.session.session_name in ("", "New Chat"):
+                        st.session_state._await_session_name_until = _time.time() + 90
                     refresh_session_list(st.session_state.service_id, st.session_state.user_id, st.session_state.user_admin_flg)
                     st.rerun(scope="app")
                 _partial = st.session_state.session.get_status_response()
@@ -13173,6 +13188,23 @@ f"nodes {_missed_n_main} / edges {_missed_e_main}."
                 st.info("⏳ " + (_msg or dmmsg.render("running", st.session_state.get("service_id", ""))))
             with st.chat_message("ai"):
                 _lock_monitor()
+
+        if not is_locked and st.session_state.get("_await_session_name_until"):
+            @st.fragment(run_every=2)
+            def _session_name_monitor():
+                if _time.time() > st.session_state.get("_await_session_name_until", 0):
+                    st.session_state.pop("_await_session_name_until", None)
+                    return
+                # status.yaml only: get_session_name() reads the whole history
+                # when the name is not there yet.
+                _saved = (dmu.read_yaml_file(st.session_state.session.session_status_path) or {}).get("name") or ""
+                if _saved not in ("", "New Chat"):
+                    st.session_state.pop("_await_session_name_until", None)
+                    st.session_state._session_name_stale = True
+                    # The rename rewrote the rows' session_name too.
+                    st.session_state._history_stale = True
+                    st.rerun(scope="app")
+            _session_name_monitor()
 
         # Show background-execution errors (read from status.yaml and clear immediately)
         if not is_locked:
@@ -14751,6 +14783,25 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
 
             def _run_bg(params):
                 _exec_error = ""
+                # A tab that has not picked up the generated name yet still says
+                # "New Chat"; without this its next turn named the session again.
+                _stored_name = dms.get_session_name(params["session_id"])
+                if params["session_name"] in ("", "New Chat") and _stored_name not in ("", "New Chat"):
+                    params["session_name"] = _stored_name
+                # The name needs only the input, so it is made while the turn runs.
+                # It is saved after the turn: the rename rewrites every row, and the
+                # turn's rows carry the name it started with.
+                _name_box, _name_job = {}, None
+                if params["session_name"] in ("", "New Chat"):
+                    def _gen_name():
+                        try:
+                            _name_box["name"] = dmt.gene_session_name(
+                                params["service_info"], params["user_info"],
+                                params["session_id"], params["session_name"], "", params["user_input"])[2]
+                        except Exception as _ne:
+                            _logging.getLogger(__name__).warning("session name generation failed: %s", _ne)
+                    _name_job = threading.Thread(target=_gen_name, daemon=True)
+                    _name_job.start()
                 try:
                     for _ in dme.DigiMatsuExecute_MultiPersona(
                         params["service_info"], params["user_info"],
@@ -14785,16 +14836,14 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                         dms.DigiMSession(params["session_id"]).save_error_log(e, context=_ctx)
                     except Exception:
                         pass
-                # Auto-generate the session name (don't skip on error either)
-                try:
-                    _session = dms.DigiMSession(params["session_id"], params["session_name"])
-                    if not _session.session_name or _session.session_name == "New Chat":
-                        _, _, new_name, _, _, _ = dmt.gene_session_name(
-                            params["service_info"], params["user_info"],
-                            params["session_id"], _session.session_name, "", params["user_input"])
-                        _session.chg_session_name(new_name)
-                except Exception:
-                    pass
+                # Save the generated session name (don't skip on error either)
+                if _name_job is not None:
+                    _name_job.join(timeout=120)
+                    try:
+                        if _name_box.get("name") and dms.get_session_name(params["session_id"]) in ("", "New Chat"):
+                            dms.DigiMSession(params["session_id"], params["session_name"]).chg_session_name(_name_box["name"])
+                    except Exception:
+                        pass
                 # Record into status only on error (UNLOCK is handled inside DigiMatsuExecute_Practice)
                 if _exec_error:
                     _session = dms.DigiMSession(params["session_id"])
