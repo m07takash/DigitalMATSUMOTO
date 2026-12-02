@@ -221,6 +221,8 @@ if 'allowed_scheduler' not in st.session_state:
     st.session_state.allowed_scheduler = False
 if 'allowed_master_maintenance' not in st.session_state:
     st.session_state.allowed_master_maintenance = False
+if 'allowed_agent_maintenance' not in st.session_state:
+    st.session_state.allowed_agent_maintenance = False
 if 'eval_results_excel' not in st.session_state:
     st.session_state.eval_results_excel = None
 if 'eval_summary' not in st.session_state:
@@ -672,6 +674,7 @@ def user_allowed_parameter(allowded_dict):
     st.session_state.allowed_user_memory = allowded_dict.get("User Memory", True)
     st.session_state.allowed_scheduler = allowded_dict.get("Scheduler", False)
     st.session_state.allowed_master_maintenance = allowded_dict.get("Master Maintenance", False)
+    st.session_state.allowed_agent_maintenance = allowded_dict.get("Agent Maintenance", False)
 
 # Background task execution helper
 import threading as _threading
@@ -5857,6 +5860,208 @@ def _master_maintenance():
                     st.error(f"Could not read the backup: {_e}")
 
 
+### Agent Maintenance screen ###
+def _refresh_agent_list():
+    """Rebuild Select Agent after an agent file changed, following each selection
+    by file so a changed DISPLAY_NAME does not move it to another agent."""
+    _agents = dma.get_display_agents(st.session_state.group_cd)
+    if not _agents:
+        return
+    _old = {a["AGENT"]: a["FILE"] for a in st.session_state.agents}
+    _new = {a["FILE"]: a["AGENT"] for a in _agents}
+    _idx = next((i for i, a in enumerate(_agents) if a["FILE"] == st.session_state.agent_file), 0)
+    for _k in ("default_agent", "display_name", "agent_id", "compare_agent_id"):
+        if _k in st.session_state:
+            _f = _old.get(st.session_state[_k])
+            if _f is not None:
+                st.session_state[_k] = _new.get(_f, _agents[_idx]["AGENT"])
+    st.session_state.agents = _agents
+    st.session_state.agent_list = [a["AGENT"] for a in _agents]
+    st.session_state.agent_list_index = _idx
+
+
+def _agent_maintenance():
+    """Edit the agent files through DigiM_AgentMaintenance."""
+    import DigiM_AgentMaintenance as dmag
+
+    st.subheader("Agent Maintenance")
+    st.caption("Edit the agent files under `user/common/agent/`. Only the part you save is rewritten. "
+               "A save is refused when the file changed after you opened it or fails the checks, and the "
+               "previous version is kept under `_backup/` first.")
+
+    _msg = st.session_state.pop("_am_msg", None)
+    if _msg:
+        st.success(_msg[0])
+        for _w in _msg[1]:
+            st.warning(_w)
+
+    _files = dmag.files()
+    # Set before the selectbox exists: a widget's key cannot be changed after it
+    # is drawn. Needed after every save, not only for a created agent: a changed
+    # DISPLAY_NAME changes the option's label, and the selection would fall back
+    # to the first agent with the editor open on the wrong file.
+    _goto = st.session_state.pop("_am_goto", None)
+    if _goto in _files:
+        st.session_state["am_file"] = _goto
+    elif st.session_state.get("am_file") not in _files:
+        st.session_state["am_file"] = (st.session_state.agent_file
+                                       if st.session_state.agent_file in _files else _files[0])
+    _file = st.selectbox(f"Agent ({len(_files)})", _files, format_func=dmag.label, key="am_file")
+    _text = dmag.read_text(_file)
+    try:
+        _data = dmag.parse(_text)
+    except ValueError as _e:
+        _data = None
+        st.error(f"Invalid JSON in {_file}: {_e}")
+
+    _base_key, _gen_key = f"_am_base::{_file}", f"_am_gen::{_file}"
+    if _base_key not in st.session_state:
+        st.session_state[_base_key] = dmag.digest(_text)
+    _gen = st.session_state.get(_gen_key, 0)
+    _actor = st.session_state.get("user_id", "")
+
+    st.caption(f"Stored in: `{dmag.path(_file)}`"
+               + ("  \nThis number band (1X / 2X / 5X / 6X) is part of the distributed repository: "
+                  "a change here shows up in git." if dmag.is_distributed(_file) else "")
+               + "  \nAfter saving: used from the next turn. A turn already running, and Conversation Settings "
+                 "you changed by hand in an open session, are not affected.")
+
+    _c1, _c2 = st.columns([1, 5])
+    if _c1.button("Reload", key="am_reload", help="Read the file again and drop unsaved edits"):
+        st.session_state[_base_key] = dmag.digest(_text)
+        st.session_state[_gen_key] = _gen + 1
+        st.rerun()
+    if dmag.digest(_text) != st.session_state[_base_key]:
+        _c2.warning("This file changed after you opened it (another user, another tab, an editor). "
+                    "Press Reload to see the current version; a save now would be refused.")
+
+    def _save(new_text, what):
+        try:
+            _res = dmag.save(_file, new_text, st.session_state[_base_key], actor=_actor)
+        except dmag.Conflict as _e:
+            st.error(str(_e))
+            return
+        except ValueError as _e:
+            st.error(f"Not saved: {_e}")
+            return
+        except Exception as _e:
+            st.error(f"Save failed: {_e}")
+            return
+        st.session_state[_base_key] = _res["digest"]
+        st.session_state[_gen_key] = _gen + 1
+        st.session_state._am_msg = (
+            f"Saved {what}. Previous version: `{_res['backup']}`" if _res["changed"] else "No changes.",
+            _res["warnings"])
+        st.session_state._am_goto = _file
+        _refresh_agent_list()
+        st.rerun()
+
+    _mode = st.radio("Edit", ["Section", "Whole file"], horizontal=True, key="am_mode"
+                     ) if _data is not None else "Whole file"
+    if _mode == "Section":
+        _secs = dmag.sections(_text)
+        _rest = [k for k in dmag.SECTIONS if k not in _secs]
+        _sel = st.selectbox(f"Section ({len(_secs)})", _secs + (["__new__"] if _rest else []),
+                            format_func=lambda o: "+ Add section" if o == "__new__" else o,
+                            key=f"am_sec::{_file}::{_gen}")
+        if _sel == "__new__":
+            _key = st.selectbox("Key", _rest, key=f"am_newkey::{_file}::{_gen}")
+            _typ = dmag.SECTIONS[_key][0]
+            st.caption(dmag.SECTIONS[_key][2])
+            _seed = {list: "[]", dict: "{}", int: "0", bool: "true"}.get(_typ, '""')
+            _txt = st.text_area("JSON", value=_seed, height=180, key=f"am_newval::{_file}::{_key}::{_gen}")
+            if st.button("Add section", key=f"am_add::{_file}::{_gen}", type="primary"):
+                try:
+                    _new = dmag.add_section(_text, _key, _txt)
+                except ValueError as _e:
+                    st.error(f"Invalid JSON: {_e}")
+                else:
+                    _save(_new, _key)
+        else:
+            st.caption(dmag.SECTIONS.get(_sel, (None, False, "Not a key agents use."))[2])
+            _parts = {_json.dumps(list(p), ensure_ascii=False): l for p, l in dmag.parts(_text, _sel)}
+            _path = (_sel,)
+            if len(_parts) > 1:
+                _path = tuple(_json.loads(st.selectbox(
+                    f"Part ({len(_parts) - 1})", list(_parts), format_func=lambda o: _parts.get(o, o),
+                    key=f"am_part::{_file}::{_sel}::{_gen}")))
+            _wid = "::".join(map(str, (_file,) + tuple(_path) + (_gen,)))
+            _cur = dmag.get_part(_text, _path)
+            # A name or role is easier to edit without the JSON quotes.
+            _plain = len(_path) == 1 and isinstance(_data[_sel], str)
+            if _plain:
+                _cur = _data[_sel]
+            if isinstance(_data[_sel], bool):
+                _txt = "true" if st.checkbox(_sel, value=_data[_sel], key=f"am_val::{_wid}") else "false"
+            else:
+                _txt = st.text_area("Text" if _plain else "JSON", value=_cur,
+                                    height=min(640, max(100, 22 * (_cur.count("\n") + 3))), key=f"am_val::{_wid}")
+            _b1, _b2, _b3 = st.columns([1, 1, 2])
+            if _b1.button("Save", key=f"am_save::{_file}::{_gen}", type="primary"):
+                try:
+                    _new = dmag.set_part(_text, _path, _json.dumps(_txt, ensure_ascii=False) if _plain else _txt)
+                except ValueError as _e:
+                    st.error(f"Invalid JSON: {_e}")
+                else:
+                    _save(_new, " / ".join(map(str, _path)))
+            if not dmag.SECTIONS.get(_sel, (None, False, ""))[1]:
+                _ok = _b3.checkbox("Confirm removal", key=f"am_del_ok::{_file}::{_sel}::{_gen}")
+                if _b2.button("Remove section", key=f"am_del::{_file}::{_gen}", disabled=not _ok):
+                    _save(dmag.delete_section(_text, _sel), f"removal of {_sel}")
+    else:
+        _txt = st.text_area("JSON", value=_text, height=640, key=f"am_full::{_file}::{_gen}")
+        if st.button("Save file", key=f"am_save_full::{_file}::{_gen}", type="primary"):
+            _save(_txt, "the whole file")
+
+    if _data is not None:
+        _errs, _warns = dmag.validate(_file, _data)
+        if _errs or _warns:
+            with st.expander(f"Checks on the saved version ({len(_errs)} error(s), {len(_warns)} warning(s))"):
+                for _e in _errs:
+                    st.error(_e)
+                for _w in _warns:
+                    st.warning(_w)
+
+    with st.expander("New agent (copy of this one)"):
+        _nf = st.text_input("File name", value="agent_", key=f"am_new_file::{_file}::{_gen}",
+                            help="agent_<2 characters><Name>.json. Bands 0X / 3X / 4X / 7X / 8X / 9X / AX / RX "
+                                 "are private (not in git).").strip()
+        _nd = st.text_input("DISPLAY_NAME", key=f"am_new_disp::{_file}::{_gen}").strip()
+        if st.button("Create", key=f"am_create::{_file}::{_gen}"):
+            if not _nd:
+                st.error("Enter a DISPLAY_NAME.")
+            else:
+                try:
+                    _ws = dmag.create(_nf, _file, _nd, actor=_actor)
+                except ValueError as _e:
+                    st.error(f"Not created: {_e}")
+                except Exception as _e:
+                    st.error(f"Create failed: {_e}")
+                else:
+                    st.session_state._am_msg = (f"Created {_nf} from {_file}.", _ws)
+                    st.session_state._am_goto = _nf
+                    _refresh_agent_list()
+                    st.rerun()
+        st.caption("Agents are not renamed or deleted here: saved sessions, practices and other agents refer "
+                   "to them by file name. Turn DISPLAY off to hide one.")
+
+    with st.expander("Backups"):
+        _bks = [os.path.basename(b) for b in dmag.backups(_file)]
+        if not _bks:
+            st.caption("No backup yet. One is written before every save from this screen.")
+        else:
+            _bk = st.selectbox("Version", _bks, key=f"am_bk::{_file}::{_gen}")
+            _ok = st.checkbox("Confirm restore (the current version is backed up first)",
+                              key=f"am_bk_ok::{_file}::{_gen}")
+            if st.button("Restore this version", key=f"am_bk_restore::{_file}::{_gen}", disabled=not _ok):
+                try:
+                    _old_text = dmag.read_backup(_file, _bk)
+                except Exception as _e:
+                    st.error(f"Could not read the backup: {_e}")
+                else:
+                    _save(_old_text, f"a restore from {_bk}")
+
+
 ### User Memory Explorer screen ###
 def _user_memory_explorer():
     """User-understanding analytics. Tab 2: deep dive (individual) / Tab 1: cross cohort (group). Each tab includes memory-grounded chat."""
@@ -10461,6 +10666,8 @@ def main():
             _view_options.append("Scheduler")
         if st.session_state.allowed_master_maintenance:
             _view_options.append("Master Maintenance")
+        if st.session_state.allowed_agent_maintenance:
+            _view_options.append("Agent Maintenance")
         if len(_view_options) > 1:
             _current = st.session_state.get("main_view", "Chat")
             _view_index = _view_options.index(_current) if _current in _view_options else 0
@@ -10507,7 +10714,10 @@ def main():
             _selected_org = _label_to_org[_selected_label]
             if st.session_state.selected_org != _selected_org:
                 st.session_state.selected_org = _selected_org
-                st.session_state.selected_persona_ids = []  # Reset Persona selection when ORG changes
+                # Filled once the ORG's personas are read below, so a failed read
+                # does not use up the initial selection.
+                st.session_state.selected_persona_ids = []
+                st.session_state._persona_prefill = True
 
             # Fetch personas matching the ORG
             _persona_files = st.session_state.agent_data.get("PERSONA_FILES") or None
@@ -10524,14 +10734,16 @@ def main():
                 st.warning(f"Failed to fetch personas: {_e}")
 
             if _candidate_personas:
+                if st.session_state.pop("_persona_prefill", False):
+                    st.session_state.selected_persona_ids = dap.initial_persona_ids(
+                        st.session_state.agent_data, _candidate_personas)
+                    st.session_state.pop("persona_select", None)
                 _persona_labels = [f"{p['persona_id']}: {p['name']}" for p in _candidate_personas]
                 _label_to_pid = {lbl: p["persona_id"] for lbl, p in zip(_persona_labels, _candidate_personas)}
                 _pid_to_label = {p["persona_id"]: lbl for lbl, p in zip(_persona_labels, _candidate_personas)}
                 _default_labels = [_pid_to_label[pid] for pid in st.session_state.selected_persona_ids if pid in _pid_to_label]
                 _selected_labels = st.multiselect("Personas:", _persona_labels, default=_default_labels, key="persona_select")
                 st.session_state.selected_persona_ids = [_label_to_pid[lbl] for lbl in _selected_labels]
-                if len(st.session_state.selected_persona_ids) >= 2:
-                    st.caption(f"Multi-persona parallel-execution mode ({len(st.session_state.selected_persona_ids)} personas)")
                 # The agent's EXECUTION_DEFAULTS.MAX_PERSONAS is applied to
                 # max_personas on agent switch / session load, so it is the default here.
                 st.session_state.max_personas = st.number_input(
@@ -10539,15 +10751,15 @@ def main():
                     min_value=1, max_value=20,
                     value=int(st.session_state.get("max_personas", 3)),
                     step=1,
-                    help=("Upper bound on how many personas PersonaSelector picks from this ORG"
+                    help=("Upper bound on how many personas PersonaSelector picks from the ones selected above"
                           " in chain.PERSONAS=\"THINKING\" steps. Personas picked by hand above"
                           " all run in chain.PERSONAS=\"WEB_UI\" steps."),
                 )
-                # Without the Personas target the selector is skipped and every
-                # hand-picked persona answers, which reads as the cap being ignored.
-                if not (st.session_state.get("thinking_mode")
-                        and "Personas" in (st.session_state.get("thinking_targets") or [])):
-                    st.caption("Auto-select is off: turn on Thinking Mode with the Personas target.")
+                # Worded for both cases: up here the Thinking widgets still hold the
+                # agent's default, not what was just switched in the chat.
+                st.caption(f"{len(st.session_state.selected_persona_ids)} selected. With Thinking Mode and the "
+                           "Personas target on, auto-select picks up to Max Personas of them; otherwise every "
+                           "selected persona answers.")
             else:
                 st.caption("No matching personas")
                 st.session_state.selected_persona_ids = []
@@ -11464,6 +11676,10 @@ def main():
     if st.session_state.get("main_view") == "Master Maintenance":
         if st.session_state.allowed_master_maintenance:
             _master_maintenance()
+        return
+    if st.session_state.get("main_view") == "Agent Maintenance":
+        if st.session_state.allowed_agent_maintenance:
+            _agent_maintenance()
         return
 
     # Configure the chat session name
@@ -13945,6 +14161,8 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                     "EMPHASIS_MODE":     st.session_state.emphasis_mode,
                     "PRIVATE_MODE":      st.session_state.private_mode,
                     "THINKING_MODE":     st.session_state.thinking_mode,
+                    "MAX_PERSONAS":      int(st.session_state.get("max_personas", 3)),
+                    "PERSONAS_SELECTED_ONLY": True,
                 }
                 if "user_memory_layers_now" in st.session_state:
                     _bt_execution["USER_MEMORY_LAYERS"] = list(st.session_state.user_memory_layers_now or [])
@@ -14459,6 +14677,7 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                 execution["_CANDIDATE_SKILL_PICKS"] = _cand_skills
             # Phase 7: inject PersonaSelector cap into execution
             execution["MAX_PERSONAS"] = int(st.session_state.get("max_personas", 3))
+            execution["PERSONAS_SELECTED_ONLY"] = True
             execution["MAX_THINKING_TURNS"] = int(st.session_state.get("max_thinking_turns", 1))
             # Resolve the selected persona IDs into real persona dicts
             _resolved_personas = []

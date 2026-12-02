@@ -176,7 +176,8 @@ class InputData(BaseModel):
     #               exactly as picking several in the WebUI does.
     #   org       : the ORG dict the personas belong to. Omitted, the agent's
     #               ORG list is searched; the first ORG is still passed so
-    #               Thinking's "Personas" target has one to choose from.
+    #               Thinking's "Personas" target has one to choose from when
+    #               `personas` is omitted (given, only those are candidates).
     #   books     : BOOK RAG_NAMEs added to this turn (ignored ones are reported)
     #   include_query : prefix the previous multi-persona turn's answers
     #   personality   : PERSONALITY fields to override (LANGUAGE, SPEAKING_STYLE,
@@ -1793,7 +1794,8 @@ def get_chat_options(agent_file: str):
             cands = []
         orgs.append({"org": o, "label": ", ".join(f"{k}={v}" for k, v in o.items()),
                      "personas": [{"persona_id": p.get("persona_id"), "name": p.get("name", "")}
-                                  for p in cands]})
+                                  for p in cands],
+                     "initial_persona_ids": dap.initial_persona_ids(agent_data, cands)})
 
     thinking_options = ["Habit", "Web Search", "RAG Query"]
     if books:

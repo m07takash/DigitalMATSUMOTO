@@ -193,6 +193,7 @@ and RAG (ChromaDB).
 | `DigiM_GraphBuilder.py` | Knowledge-graph ingestion batch CLI (builds graph.json from mapping.json / dictionary.json) |
 | `DigiM_GraphUtility.py` | Graph Utility rendering (deterministic-layout SVG, retrieval/generation views, tables) |
 | `DigiM_GeneFeedback.py` | User feedback (CSV/Notion storage) |
+| `DigiM_AgentMaintenance.py` | Checks, saving and backups for editing agents in the WebUI (Agent Maintenance) |
 | `DigiM_UserMemory.py` | User Memory (History/Nowaday/Persona) storage abstraction (Excel/Notion/RDB) |
 | `DigiM_UserMemorySetting.py` | User Memory On/Off 2-layer resolution (user master / system). Layers are stored in `Allowed["User Memory Layers"]` of `users.json` |
 | `DigiM_UserMemoryBuilder.py` | "Information about the dialogue partner" context synthesis (prompt insertion before Knowledge). History uses MeCab x tag x time hybrid search |
@@ -974,6 +975,7 @@ The default period is `ARCHIVE_DAYS` (`ARCHIVE_TURN_DAYS` for prune), the turns 
       "Knowledge Explorer": true,
       "Scheduler": false,
       "Master Maintenance": false,
+      "Agent Maintenance": false,
       "User Memory": true,
       "User Memory Layers": ["persona", "nowaday", "history"]
     },
@@ -1012,6 +1014,7 @@ The default period is `ARCHIVE_DAYS` (`ARCHIVE_TURN_DAYS` for prune), the turns 
 | `Knowledge Explorer` | RAG data analysis screen (see below) |
 | `Scheduler` | Schedule management screen (register, edit, and immediately execute background jobs) |
 | `Master Maintenance` | Master editing screen (see "Editing in the WebUI" below). Default `false` |
+| `Agent Maintenance` | Agent editing screen (see "Editing in the WebUI" under "Agent configuration"). Default `false` |
 | `User Memory` | View / save / verification loop for User Memory (Hierarchical User Understanding) |
 | `User Memory Explorer` | User Memory analytics screen (cross-view / deep-dive + memory-grounded dialogue; see below). Default `false` |
 | `User Memory Layers` | (Non-bool; array.) Subset of `["persona","nowaday","history"]` enabled for this user. If unset, falls back to `USER_MEMORY_DEFAULT_LAYERS` |
@@ -1492,6 +1495,20 @@ The "private" bands are excluded by `.gitignore`, so **each user has free space 
 
 > **Backward compatibility on rename**: renaming a support agent breaks `setting.agent_file` in saved sessions and `SUPPORT_AGENT` references in other users' private agents. Register the old → new name in `DigiM_Agent.AGENT_FILE_ALIASES`; the alias only kicks in when the requested file is genuinely absent. The 2026-08 renumbering is already registered.
 
+#### Editing in the WebUI (Agent Maintenance)
+
+Users with `Allowed["Agent Maintenance"]: true` get **Agent Maintenance** in the view switcher at the top (default `false`). It edits every agent file, whatever its `GROUP` or `DISPLAY`.
+
+- **Section** edits one key at a time (`PERSONALITY`, `KNOWLEDGE`, ...), and **Part** narrows it to a single RAG entry, model or SKILL. **Whole file** edits the file as it is.
+- **Only the part you save is rewritten**; the formatting (indentation, line breaks) of the other lines stays.
+- Keys that are not required (`BOOK` / `THINKING` / `GROUP`, ...) can be added (**+ Add section**) and removed (**Remove section**).
+- The file is checked first and not saved when there is an error: a missing required key, a key written twice, an `ENGINE` `DEFAULT` that names no model, a missing `FEEDBACK_ITEM_LIST` in `FEEDBACK`, a `PHASE` and `MERGE` that do not go together in `SKILL`, a `DISPLAY_NAME` another agent uses. A referenced file or master entry that does not exist is a warning.
+- **A save is refused when the file changed after you opened it** (another user, another tab, an editor). Press **Reload** and edit again.
+- The previous version is first written to `user/common/agent/_backup/<agent>/` (latest 30 per agent, not in git) and can be restored from **Backups**.
+- **New agent** copies the open agent to a new file. A name that exists, or the old name of a renamed agent, cannot be used.
+- Agents cannot be renamed or deleted here, because saved sessions, practices and other agents refer to them by file name. Turn `DISPLAY` off to hide one.
+- Changes are used from the next turn. Bands `1X` / `2X` / `5X` / `6X` are distributed, so a change shows up in git (the screen says so). Text files named in `CHARACTER` and persona xlsx files are not edited on this screen.
+
 #### PERSONALITY (personality settings)
 
 Defines the personality of the agent. Fields with an empty / unset value are not written into the system prompt, so utility support-agents can specify only the minimum they need.
@@ -1733,9 +1750,12 @@ Optional top-level block on the agent JSON. Holds this agent's defaults for the 
     "WEB_SEARCH_GUARDRAIL": true,
     "WEB_SEARCH_ENGINE": "",
     "MAX_PERSONAS": 3,
+    "PERSONAS_SELECTED": "ALL",
     "TIME_MODE": "Real Date"
 }
 ```
+
+`PERSONAS_SELECTED` is what starts out selected under **Personas:** in the sidebar (agents with an `ORG` only): `"ALL"` for everyone in the ORG, or a list such as `["R0002", "Vincent"]` (`persona_id` or name). Nothing is selected without it. It is applied when the agent or the ORG is switched; changes made by hand afterwards stay. With the `THINKING` auto-select on, up to `MAX_PERSONAS` **of the selected ones** are picked and answer (see "ORG / Persona" below).
 
 `TIME_MODE` is the default for **Time Setting** in Conversation Settings — one of `"Real Date"` (wall clock), `"Custom Date"` (a fixed timestamp) or `"No Date"` (no date handed to the agent). With `"Real Date"`, reopening a session re-stamps the current time.
 
@@ -2498,6 +2518,7 @@ In each CHAIN step of a Practice, you can have **only that step** run in paralle
   },
   {
     "TYPE": "LLM",
+    "SKIP_IF_SINGLE_PERSONA": true,  // dropped when at most one persona answers (end of the chain only)
     "SETTING": {
       "USER_INPUT": ["OUTPUT_1", "\n\n[Additional instruction]\nCompare and evaluate"],
       ...
@@ -2517,12 +2538,12 @@ In each CHAIN step of a Practice, you can have **only that step** run in paralle
 **Phase 7: ThinkingMode persona auto-select**:
 
 When `chain.PERSONAS = "THINKING"`, [`agent_65PersonaSelector.json`](user/common/agent/agent_65PersonaSelector.json) is called and **up to N** optimal personas are auto-selected based on the user's question:
-- **Candidate pool**: All personas matching the selected ORG (the one chosen in the WebUI)
+- **Candidate pool**: **Only the personas selected** under "Personas:"; someone left out is never picked. With one selected, that persona answers without a selection call; with none, the template agent itself answers. Only an API call that omits `personas` gets everyone in the ORG
 - **Trigger condition**: Thinking Mode is ON and `Personas` is in Thinking Targets (`"Personas"` in the agent JSON's `THINKING.TARGETS`). Without it, selection is skipped and every persona picked in the UI answers
 - **Upper bound N**: The "Max Personas" input under "Personas:" in the WebUI sidebar. Defaults to the agent's `EXECUTION_DEFAULTS.MAX_PERSONAS` (falling back to the user's `Max Personas` Default, then `MAX_PERSONAS=3` in `setting.yaml`). Not used by `PERSONAS = "WEB_UI"` steps, where every persona picked in the UI runs
 - **Selection logic**: PersonaSelector reads each persona's `purpose` (when to pick it) and `act`, and picks **N personas as a rule** that are strongly related to the question and complement one another. It picks fewer only when fewer than N are related (it does not pad with unrelated personas). With Memory Use ON it also receives the conversation digest, so a follow-up such as "what about that?" is matched to the earlier topic
-- **When only one is picked**: the turn answers as that persona (not as the template agent)
-- **Fallback**: Selection failure / 0 selected -> falls back to the UI multiselect selection
+- **When only one is picked**: the turn answers as that persona (not as the template agent). With nothing to compare, the comparison / summary step (`SKIP_IF_SINGLE_PERSONA`) is dropped; the same goes when none is picked
+- **Fallback**: Selection failure / 0 selected -> the first N of the UI multiselect selection (capped, so a failed pick does not have everyone answer when everyone is selected initially)
 - **Detail Information**: The selection reasons are recorded in `_THINKING_RESULT.personas_reason`
 
 **Support agents**:
@@ -2592,6 +2613,7 @@ A Practice is a JSON file that defines the processing pipeline of an agent. Plac
 | Item | Description |
 |------|------|
 | `TYPE` | Execution type (`LLM` / `IMAGEGEN` / `FUNC`) |
+| `SKIP_IF_SINGLE_PERSONA` | With `true`, this step is dropped when at most one persona answers the `PERSONAS` step (for a comparison or summary). Works **only on steps at the end** |
 | `AGENT_FILE` | The agent to use (`USER` to use the caller's agent, a file name to specify a different agent) |
 | `OVERWRITE_ITEMS` | Override of engine settings (`USER` to inherit user settings, `{}` for no override) |
 | `ADD_KNOWLEDGE` | Additional knowledge sources (`["USER"]` to use the user agent's KNOWLEDGE) |
@@ -4245,7 +4267,7 @@ API default values are used for omitted parameters. When the agent has `EXECUTIO
 | `web_search_engine` | `WEB_SEARCH_DEFAULT` in `setting.yaml` | Web search engine (`Perplexity` / `OpenAI` / `Google`, ...). An engine not in `WEB_SEARCH_ENGINES_AVAILABLE` is replaced by the default (as in the WebUI). Not used when `web_search` is `false` |
 | `web_search_guardrail` | `true` | Wrap web-search results in a "reference material" instruction that keeps the LLM's persona and conversation context in charge. Set `false` to pass the raw snippet through unwrapped |
 | `private_mode` | `false` | Private Mode. When `true`, RAG data with `private: true` is excluded from search |
-| `personas` | (unset) | Persona ids (from `chat_options`' `orgs[].personas`). Two or more run in parallel and the turn holds one answer per persona. Ids not found come back in `personas_ignored` |
+| `personas` | (unset) | Persona ids (from `chat_options`' `orgs[].personas`). Two or more run in parallel and the turn holds one answer per persona. Ids not found come back in `personas_ignored`. The agent's initial selection (`EXECUTION_DEFAULTS.PERSONAS_SELECTED`) is in `chat_options`' `orgs[].initial_persona_ids`; it is not applied when `personas` is omitted, and everyone in the ORG is then a candidate for the auto-select. When given, only those personas are candidates |
 | `org` | The agent's first ORG | The ORG to find the personas in (`chat_options`' `orgs[].org`). Left out, the agent's ORGs are searched in order |
 | `books` | (unset) | `RAG_NAME`s of BOOKs to add to this turn (the WebUI's BOOK). Inactive or unknown names come back in `books_ignored` |
 | `include_query` | `false` | When the previous turn ran several personas, put their answers ahead of the input (RAG still searches with the bare question). The WebUI's Include Query |

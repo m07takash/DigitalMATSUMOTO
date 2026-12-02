@@ -733,8 +733,13 @@ def _resolve_step_personas(chain_personas, in_personas, in_agent_file, execution
             picked = thinking.get("personas") or []
             if picked:
                 return list(picked)
-            # Fallback: UI selection
-            return list(in_personas or [])
+            # Fallback: UI selection. Capped when the selector ran and came back
+            # empty: with everyone selected by default, a failed pick would
+            # otherwise have the whole ORG answer.
+            fallback = list(in_personas or [])
+            if "personas_selected_ids" in thinking:
+                fallback = fallback[:int((execution or {}).get("MAX_PERSONAS") or system_setting_dict.get("MAX_PERSONAS", 3))]
+            return fallback
         return []
     if isinstance(chain_personas, list):
         try:
@@ -2193,47 +2198,53 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
         last_idx = len(chains) - 1
 
         # Phase 7: if chain.PERSONAS="THINKING" appears in the practice, auto-select via PersonaSelector
-        # Candidate pool is under the selected ORG (in_org); max count is execution["MAX_PERSONAS"] / setting.yaml
+        # Candidate pool is the picked personas; max count is execution["MAX_PERSONAS"] / setting.yaml
         # When THINKING_TARGETS.personas is False, skip selection (_resolve_step_personas falls back to UI selection)
         _personas_target_on = _targets.get("personas", True) if isinstance(_targets, dict) else True
         if _personas_target_on and any(c.get("PERSONAS") == "THINKING" for c in chains):
             _max_p = int(in_execution.get("MAX_PERSONAS",
                                            system_setting_dict.get("MAX_PERSONAS", 3)))
-            _candidates = []
-            try:
-                import DigiM_AgentPersona as dap
-                if isinstance(in_org, dict) and in_org:
-                    _persona_files = agent.agent.get("PERSONA_FILES") or None
-                    _persona_source = agent.agent.get("PERSONA_SOURCE")
+            # Someone left out of the pick must not answer, so the rest of the ORG
+            # is never added. A caller with no list to pick from (the API without
+            # `personas`) gets the whole ORG; the WebUI, where an empty list is
+            # also a choice, sets PERSONAS_SELECTED_ONLY.
+            _candidates = list(in_personas or ([in_persona] if in_persona else []))
+            if (not _candidates and isinstance(in_org, dict) and in_org
+                    and not in_execution.get("PERSONAS_SELECTED_ONLY")):
+                try:
+                    import DigiM_AgentPersona as dap
                     _candidates = dap.find_personas_by_org(in_org, template_agent=in_agent_file,
-                                                           persona_files=_persona_files,
-                                                           source=_persona_source)
-                else:
-                    _candidates = list(in_personas or [])
-            except Exception as _e:
-                _candidates = list(in_personas or [])
-            # Select via PersonaSelector
-            dmmsg.status(session, "personas_selecting", service_info, max=_max_p)
-            yield service_info, user_info, f"[STATUS]Selecting personas (up to {_max_p}, candidates: {len(_candidates)})", {}
-            # A follow-up such as "what about their response?" names no topic,
-            # so the selector reads it against the conversation digest.
-            _sel_context = ""
-            if cfg["memory_use"] and session.chat_history_active_dict:
-                _, _, _sel_dd = session.get_history_max_digest()
-                _sel_context = _sel_dd.get("text", "") if isinstance(_sel_dd, dict) else ""
-            try:
-                _selected_ids, _select_reason, _, _, _ = dmt.call_function_by_name(
-                    service_info, user_info, "select_personas",
-                    session_id, session_name,
-                    dma.resolve_support_agent(
-                        agent.agent.get("SUPPORT_AGENT", {}).get(
-                            "PERSONA_SELECTOR", "agent_65PersonaSelector.json"),
-                        agent.agent),
-                    user_query, _candidates, max_personas=_max_p,
-                    context_text=_sel_context,
-                )
-            except Exception as _e:
-                _selected_ids, _select_reason = [], f"selector error: {_e}"
+                                                           persona_files=agent.agent.get("PERSONA_FILES") or None,
+                                                           source=agent.agent.get("PERSONA_SOURCE"))
+                except Exception as _e:
+                    _candidates = []
+            if len(_candidates) <= 1:
+                # Nothing to choose between.
+                _selected_ids = [p.get("persona_id") for p in _candidates]
+                _select_reason = "only one persona is selected" if _candidates else "no persona is selected"
+            else:
+                # Select via PersonaSelector
+                dmmsg.status(session, "personas_selecting", service_info, max=_max_p)
+                yield service_info, user_info, f"[STATUS]Selecting personas (up to {_max_p}, candidates: {len(_candidates)})", {}
+                # A follow-up such as "what about their response?" names no topic,
+                # so the selector reads it against the conversation digest.
+                _sel_context = ""
+                if cfg["memory_use"] and session.chat_history_active_dict:
+                    _, _, _sel_dd = session.get_history_max_digest()
+                    _sel_context = _sel_dd.get("text", "") if isinstance(_sel_dd, dict) else ""
+                try:
+                    _selected_ids, _select_reason, _, _, _ = dmt.call_function_by_name(
+                        service_info, user_info, "select_personas",
+                        session_id, session_name,
+                        dma.resolve_support_agent(
+                            agent.agent.get("SUPPORT_AGENT", {}).get(
+                                "PERSONA_SELECTOR", "agent_65PersonaSelector.json"),
+                            agent.agent),
+                        user_query, _candidates, max_personas=_max_p,
+                        context_text=_sel_context,
+                    )
+                except Exception as _e:
+                    _selected_ids, _select_reason = [], f"selector error: {_e}"
             _by_id = {p.get("persona_id"): p for p in _candidates}
             _thinking_personas = [_by_id[pid] for pid in _selected_ids if pid in _by_id]
             # Save into the Thinking result (consumed by _resolve_step_personas in the chain loop)
@@ -2242,6 +2253,16 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
             in_execution["_THINKING_RESULT"]["personas_reason"] = _select_reason
             in_execution["_THINKING_RESULT"]["personas_selected_ids"] = _selected_ids
             yield service_info, user_info, f"[STATUS]Personas selected: {len(_thinking_personas)} ({', '.join(p.get('name','?') for p in _thinking_personas)})", {}
+
+        # A closing step that compares the personas' answers has nothing to compare
+        # when at most one answers. Only steps at the end are dropped, so OUTPUT_<n>
+        # keeps its meaning and the last one left streams and starts the digest.
+        if chains[-1].get("SKIP_IF_SINGLE_PERSONA") and all(
+                len(_resolve_step_personas(c["PERSONAS"], in_personas, in_agent_file, in_execution)) <= 1
+                for c in chains if c.get("PERSONAS")):
+            while len(chains) > 1 and chains[-1].get("SKIP_IF_SINGLE_PERSONA"):
+                chains = chains[:-1]
+            last_idx = len(chains) - 1
 
         # -------- SKILL orchestrator (BEFORE) --------
         # One loop for every BEFORE skill, run in SKILL.ORDER. MERGE decides

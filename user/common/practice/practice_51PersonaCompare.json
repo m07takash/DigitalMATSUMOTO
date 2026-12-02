@@ -19,6 +19,7 @@
         },
         {
             "TYPE": "LLM",
+            "SKIP_IF_SINGLE_PERSONA": true,
             "SETTING": {
                 "AGENT_FILE": "USER",
                 "OVERWRITE_ITEMS": {},

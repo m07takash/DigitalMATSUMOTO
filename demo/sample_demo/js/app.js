@@ -215,7 +215,8 @@
     const orgs = (chatState.options && chatState.options.orgs) || [];
     const o = orgs[Number($("#chat-org").value || 0)];
     const box = $("#chat-personas"); box.innerHTML = "";
-    for (const p of (o && o.personas) || []) box.appendChild(checkItem(p.persona_id, `${p.persona_id}: ${p.name}`, false));
+    const initial = (o && o.initial_persona_ids) || [];
+    for (const p of (o && o.personas) || []) box.appendChild(checkItem(p.persona_id, `${p.persona_id}: ${p.name}`, initial.includes(p.persona_id)));
     if (o && !(o.personas || []).length) box.innerHTML = '<p class="hint">No matching personas</p>';
   }
   $("#chat-org").addEventListener("change", renderPersonaChoices);

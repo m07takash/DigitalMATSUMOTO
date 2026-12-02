@@ -195,6 +195,7 @@ RAG（ChromaDB）を組み合わせて動的に生成します。
 | `DigiM_GraphBuilder.py` | 知識グラフの取込バッチCLI（mapping.json / dictionary.json から graph.json を生成） |
 | `DigiM_GraphUtility.py` | Graph Utility の描画（決定的レイアウトのSVG・検索/生成ビュー・テーブル） |
 | `DigiM_GeneFeedback.py` | ユーザーフィードバック（CSV/Notion保存） |
+| `DigiM_AgentMaintenance.py` | WebUI のエージェント編集（Agent Maintenance）の検査・保存・バックアップ |
 | `DigiM_UserMemory.py` | ユーザーメモリ（History/Nowaday/Persona）のストレージ抽象化（Excel/Notion/RDB） |
 | `DigiM_UserMemorySetting.py` | ユーザーメモリのOn/Off2階層解決（ユーザーマスタ/システム）。Layersは `users.json` の `Allowed["User Memory Layers"]` に保存 |
 | `DigiM_UserMemoryBuilder.py` | 「対話相手についての情報」コンテキスト合成（Knowledgeより前にプロンプト挿入）。HistoryはMeCab×タグ×時間ハイブリッド検索 |
@@ -978,6 +979,7 @@ CosmosDB モードで起動しつつパッケージが未インストールの�
       "Knowledge Explorer": true,
       "Scheduler": false,
       "Master Maintenance": false,
+      "Agent Maintenance": false,
       "User Memory": true,
       "User Memory Layers": ["persona", "nowaday", "history"]
     },
@@ -1016,6 +1018,7 @@ CosmosDB モードで起動しつつパッケージが未インストールの�
 | `Knowledge Explorer` | RAGデータ分析画面（後述） |
 | `Scheduler` | スケジュール管理画面（バックグラウンドジョブの登録・編集・即時実行） |
 | `Master Maintenance` | マスタの編集画面（後述「WebUI での編集」）。既定 `false` |
+| `Agent Maintenance` | エージェントの編集画面（「エージェントの設定」の「WebUI での編集」）。既定 `false` |
 | `User Memory` | ユーザーメモリ（階層的ユーザー理解）の表示・保存・検証ループ |
 | `User Memory Explorer` | ユーザーメモリ分析画面（横断/深掘り + メモリ接地対話、後述）。既定 `false` |
 | `User Memory Layers` | （bool以外。配列）このユーザーが有効化する層 `["persona","nowaday","history"]` のサブセット。未設定なら `USER_MEMORY_DEFAULT_LAYERS` |
@@ -1506,6 +1509,20 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/{DATA_NAME} --use-llm --embe
 
 > **リネーム時の後方互換**: 支援エージェントをリネームすると、保存済みセッションの `setting.agent_file` や、他ユーザーの私物エージェントの `SUPPORT_AGENT` 参照が壊れます。`DigiM_Agent.AGENT_FILE_ALIASES`（旧名 → 新名）に登録すると、ファイルが見つからないときだけ自動で読み替えられます。2026-08 の番号帯再編分は登録済みです。
 
+#### WebUI での編集（Agent Maintenance）
+
+`Allowed["Agent Maintenance"]` が `true` のユーザーには、画面上部の切り替えに **Agent Maintenance** が出ます（既定 `false`）。すべてのエージェントファイルを、`GROUP` や `DISPLAY` に関係なく編集できます。
+
+- **Section** で `PERSONALITY` や `KNOWLEDGE` などのキーごとに編集します。さらに **Part** で、RAG 1件・モデル1つ・SKILL 1つといった単位に絞れます。**Whole file** ではファイル全体を編集します。
+- **書き換わるのは保存した部分だけ**です。ほかの行の書式（インデントや改行）はそのまま残ります。
+- 必須でないキー（`BOOK` / `THINKING` / `GROUP` など）は、追加（**+ Add section**）と削除（**Remove section**）ができます。
+- 保存の前に検査し、エラーがあれば保存しません。例: 必須キーの欠け、同じキーの二重書き、`ENGINE` の `DEFAULT` が存在しないモデル、`FEEDBACK` の `FEEDBACK_ITEM_LIST` の欠け、`SKILL` の `PHASE` と `MERGE` の組み合わせ、ほかのエージェントと同じ `DISPLAY_NAME`。参照先のファイルやマスタが無いときなどは警告を出します。
+- **開いた後にファイルが変わっていたら保存しません**（別のユーザー、別のタブ、エディタでの編集）。**Reload** で読み直してから編集し直します。
+- 保存の前に、それまでの版を `user/common/agent/_backup/<エージェント>/` に書きます（各エージェント最新30件、git の対象外）。**Backups** から選んで戻せます。
+- **New agent** で、開いているエージェントをコピーして新しいファイルを作れます。既にある名前と、リネーム前の旧名は使えません。
+- 名前の変更と削除はできません（保存済みセッション・プラクティス・ほかのエージェントがファイル名で参照しているため）。使わなくなったものは `DISPLAY` を外して隠します。
+- 反映は次のターンからです。番号帯 `1X` / `2X` / `5X` / `6X` は配布物なので、変更は git の差分に出ます（画面にも表示されます）。`CHARACTER` に指定したテキストファイルとペルソナの xlsx は、この画面では編集できません。
+
 #### PERSONALITY（性格設定）
 
 エージェントの人格を定義します。値が未設定 (空文字 / キー未定義) のフィールドはシステムプロンプトに出力されないので、支援エージェント等では最小限のみ書けばOK。
@@ -1747,9 +1764,12 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
     "WEB_SEARCH_GUARDRAIL": true,
     "WEB_SEARCH_ENGINE": "",
     "MAX_PERSONAS": 3,
+    "PERSONAS_SELECTED": "ALL",
     "TIME_MODE": "Real Date"
 }
 ```
+
+`PERSONAS_SELECTED` は、サイドバーの **Personas:** で最初に選ばれているペルソナです（`ORG` を持つエージェントだけ）。`"ALL"` で ORG の全員、`["R0002", "Vincent"]` のような配列で個別に指定します（`persona_id` か名前）。書かなければ誰も選ばれていません。エージェントか ORG を切り替えたときに入り、その後の手での変更はそのまま保たれます。`THINKING` の自動選定が ON なら、**選択中の人の中から**最大 `MAX_PERSONAS` 人が選ばれて答えます（下の「ORG / Persona」を参照）。
 
 `TIME_MODE` は Conversation Settings の **Time Setting** の既定値で、`"Real Date"`（実時刻）/ `"Custom Date"`（指定日時）/ `"No Date"`（日付を渡さない）のいずれか。`"Real Date"` を指定すると、セッションを開き直すたびに現在時刻が入り直します。
 
@@ -2534,6 +2554,7 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
   },
   {
     "TYPE": "LLM",
+    "SKIP_IF_SINGLE_PERSONA": true,  // 答えるペルソナが1人以下ならこのステップを省く（末尾のみ）
     "SETTING": {
       "USER_INPUT": ["OUTPUT_1", "\n\n[追加指示]\n比較評価して"],
       ...
@@ -2553,12 +2574,12 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 **Phase 7: ThinkingMode persona auto-select**:
 
 `chain.PERSONAS = "THINKING"` のときは [`agent_65PersonaSelector.json`](user/common/agent/agent_65PersonaSelector.json) が呼ばれ、ユーザーの質問内容に応じて最適なペルソナを **最大N人** 自動選定します:
-- **候補プール**: 選択中ORG（WebUIで選んだ1つ）に合致するペルソナ全件
+- **候補プール**: 「Personas:」で**選択中のペルソナだけ**。外した人は選ばれない。1人だけなら選定をせずその人が、誰も選んでいなければテンプレートのエージェント自身が回答する。API で `personas` を省略したときだけ、ORG に合致する全員が候補になる
 - **発動条件**: Thinking Mode が ON で、Thinking Targets に `Personas` が入っていること（エージェント JSON では `THINKING.TARGETS` に `"Personas"`）。入っていないと選定を飛ばし、UI で選んだペルソナが全員回答する
 - **上限N**: WebUIサイドバーの「Personas:」の下の「Max Personas」入力。既定はエージェントの `EXECUTION_DEFAULTS.MAX_PERSONAS`（無ければユーザーの Defaults の `Max Personas`、`setting.yaml` の `MAX_PERSONAS=3` の順）。`PERSONAS = "WEB_UI"` のステップでは使わず、UI で選んだ人数がそのまま走る
 - **選定ロジック**: PersonaSelectorが各ペルソナの `purpose`（どんな相談のときに選ぶか）と `act` を読み、質問に関係が強く、互いに補完的な視点を持つペルソナを**原則N人**選ぶ。関係する人がN人に満たないときだけ減らす（無関係な人で数を埋めない）。Memory Use が ON なら会話のダイジェストも渡すので、「その件は？」のような続きの質問も前の話題で選ぶ
-- **1人だけ選ばれたとき**: そのペルソナとして回答する（テンプレートエージェントのままにはならない）
-- **フォールバック**: 選定失敗 / 0人選定 → UI multiselect の選択にフォールバック
+- **1人だけ選ばれたとき**: そのペルソナとして回答する（テンプレートエージェントのままにはならない）。比べる相手がいないので、比較・まとめのステップ（`SKIP_IF_SINGLE_PERSONA`）は省く。誰も選ばれていないときも同じ
+- **フォールバック**: 選定失敗 / 0人選定 → UI multiselect の選択のうち先頭から最大N人（全員を初期選択にしていても、選定の失敗で全員が回答しないように上限をかける）
 - **Detail Information**: `_THINKING_RESULT.personas_reason` に選定理由が記録される
 
 **サポートエージェント**:
@@ -2628,6 +2649,7 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 | 項目 | 説明 |
 |------|------|
 | `TYPE` | 実行タイプ（`LLM` / `IMAGEGEN` / `FUNC`） |
+| `SKIP_IF_SINGLE_PERSONA` | `true` にすると、`PERSONAS` のステップで答えるペルソナが1人以下のとき、このステップを省く（比較・まとめ用）。**末尾のステップにだけ**効く |
 | `AGENT_FILE` | 使用するエージェント（`USER` で呼び出し元エージェントを使用、ファイル名で別エージェントを指定） |
 | `OVERWRITE_ITEMS` | エンジン設定の上書き（`USER` でユーザー設定を継承、`{}` で上書きなし） |
 | `ADD_KNOWLEDGE` | 追加の知識ソース（`["USER"]` でユーザーエージェントのKNOWLEDGEを使用） |
@@ -4304,7 +4326,7 @@ curl -s http://localhost:8899/jobs/540f67f1...
 | `web_search_engine` | `setting.yaml` の `WEB_SEARCH_DEFAULT` | Web検索エンジン（`Perplexity` / `OpenAI` / `Google` など）。`WEB_SEARCH_ENGINES_AVAILABLE` に無いエンジンは既定のエンジンに置き換えます（WebUI と同じ）。`web_search` が `false` の場合は使用されない |
 | `web_search_guardrail` | `true` | Web検索結果を「参考資料」ラップで囲み、LLMがトーン/文脈を保つよう指示。`false` にすると素の検索結果テキストがそのまま渡る |
 | `private_mode` | `false` | Private Mode。`true` にすると `private: true` のRAGデータが検索対象外になる |
-| `personas` | （未指定） | ペルソナ ID の配列（`chat_options` の `orgs[].personas`）。2つ以上で並列に実行し、1ターンに各ペルソナの回答が並ぶ。見つからない ID は `personas_ignored` で返る |
+| `personas` | （未指定） | ペルソナ ID の配列（`chat_options` の `orgs[].personas`）。2つ以上で並列に実行し、1ターンに各ペルソナの回答が並ぶ。見つからない ID は `personas_ignored` で返る。エージェントの初期選択（`EXECUTION_DEFAULTS.PERSONAS_SELECTED`）は `chat_options` の `orgs[].initial_persona_ids`。省略時は使われず、自動選定の候補は ORG の全員になる。指定したときは、その人だけが候補になる |
 | `org` | エージェントの最初の ORG | ペルソナを探す ORG（`chat_options` の `orgs[].org`）。省略時はエージェントの ORG を順に探す |
 | `books` | （未指定） | このターンに足す BOOK の `RAG_NAME` の配列（WebUI の BOOK）。無効・存在しない名前は `books_ignored` で返る |
 | `include_query` | `false` | 直前のターンが複数ペルソナだったとき、その回答を入力の先頭に付ける（RAG はもとの質問で検索）。WebUI の Include Query |

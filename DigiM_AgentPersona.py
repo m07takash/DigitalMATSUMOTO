@@ -462,6 +462,20 @@ def _agent_persona_settings(template_agent):
     return data if isinstance(data, dict) else {}
 
 
+def initial_persona_ids(agent_data, personas):
+    """persona_ids an agent starts with, from EXECUTION_DEFAULTS.PERSONAS_SELECTED:
+    "ALL", or a list of persona_ids / names. Nothing is selected without it."""
+    want = ((agent_data or {}).get("EXECUTION_DEFAULTS") or {}).get("PERSONAS_SELECTED")
+    if isinstance(want, str):
+        want = [want]
+    if not isinstance(want, list):
+        return []
+    want = {str(w).strip() for w in want}
+    everyone = any(w.upper() == "ALL" for w in want)
+    return [p["persona_id"] for p in personas
+            if everyone or p["persona_id"] in want or p.get("name") in want]
+
+
 def load_personas(template_agent=None, persona_files=None, source=None, notion_dbs=None):
     """Return all personas. When template_agent is specified, return only those
     targeting that template (or those unspecified, i.e. shared across all templates).
