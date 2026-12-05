@@ -136,6 +136,18 @@ class InputData(BaseModel):
     thinking_targets: Optional[List[str]] = None
     # Cap for PersonaSelector when the practice uses PERSONAS="THINKING".
     max_personas: Optional[int] = None
+    # How the personas of a multi-persona turn answer: INDEPENDENT (parallel,
+    # none sees the others) / SEE_OTHERS (one by one, reading earlier answers) /
+    # DISCUSSION (in rounds) / FREE_TALK (random order, weighted by closeness to
+    # the theme). rounds: DISCUSSION; max_remarks and speaker_bias (0 = even,
+    # up to 3 = the closest talk most): FREE_TALK; tokens and rules: both.
+    # discussion_rules "" means no ground rules, omitted means the built-in ones.
+    personas_mode: Optional[str] = None
+    discussion_max_rounds: Optional[int] = None
+    discussion_max_remarks: Optional[int] = None
+    discussion_max_tokens: Optional[int] = None
+    discussion_speaker_bias: Optional[float] = None
+    discussion_rules: Optional[str] = None
     # Reply in the language the user wrote in, overriding PERSONALITY.LANGUAGE.
     match_input_language: Optional[bool] = None
     # User memory (information about the dialogue partner)
@@ -733,6 +745,17 @@ def _agent_execution_defaults(agent_file: str) -> dict:
             pass
     if isinstance(e.get("WEB_SEARCH_ENGINE"), str) and e["WEB_SEARCH_ENGINE"]:
         out["WEB_SEARCH_ENGINE"] = e["WEB_SEARCH_ENGINE"]
+    if str(e.get("PERSONAS_MODE") or "").upper() in dme.PERSONAS_MODES:
+        out["PERSONAS_MODE"] = str(e["PERSONAS_MODE"]).upper()
+    for k, cast in (("DISCUSSION_MAX_ROUNDS", int), ("DISCUSSION_MAX_TOKENS", int),
+                    ("DISCUSSION_MAX_REMARKS", int), ("DISCUSSION_SPEAKER_BIAS", float)):
+        if k in e:
+            try:
+                out[k] = cast(e[k])
+            except (TypeError, ValueError):
+                pass
+    if isinstance(e.get("DISCUSSION_RULES"), str):
+        out["DISCUSSION_RULES"] = e["DISCUSSION_RULES"]
     return out
 
 
@@ -792,6 +815,12 @@ def _build_execution_dict(data: InputData, agent_file: str = "") -> tuple:
         "EMPHASIS_MODE": data.emphasis_mode,
         "MATCH_INPUT_LANGUAGE": data.match_input_language,
         "MAX_PERSONAS": data.max_personas,
+        "PERSONAS_MODE": (data.personas_mode or "").upper() or None,
+        "DISCUSSION_MAX_ROUNDS": data.discussion_max_rounds,
+        "DISCUSSION_MAX_TOKENS": data.discussion_max_tokens,
+        "DISCUSSION_MAX_REMARKS": data.discussion_max_remarks,
+        "DISCUSSION_SPEAKER_BIAS": data.discussion_speaker_bias,
+        "DISCUSSION_RULES": data.discussion_rules,
     }
     for key, val in _flag_map.items():
         if val is not None:
@@ -1832,6 +1861,11 @@ def get_chat_options(agent_file: str):
         "execution_defaults": defaults,
         "personality": {k: v for k, v in pers.items() if isinstance(v, (str, int, float, bool)) or k == "BIG5"},
         "feedback_active": (agent_data.get("FEEDBACK") or {}).get("ACTIVE") == "Y",
+        "persona_modes": {"modes": list(dme.PERSONAS_MODES),
+                          "max_rounds_limit": dme.DISCUSSION_MAX_ROUNDS_LIMIT,
+                          "max_remarks_limit": dme.FREE_TALK_MAX_REMARKS_LIMIT,
+                          "speaker_bias_limit": dme.SPEAKER_BIAS_LIMIT,
+                          "default_rules": dme.DEFAULT_DISCUSSION_RULES},
     }
 
 

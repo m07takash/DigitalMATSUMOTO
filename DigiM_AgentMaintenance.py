@@ -433,6 +433,19 @@ def validate(file: str, data) -> Tuple[List[str], List[str]]:
     if ps is not None and not (isinstance(ps, str)
                                or isinstance(ps, list) and all(isinstance(x, str) for x in ps)):
         errors.append('EXECUTION_DEFAULTS.PERSONAS_SELECTED: must be "ALL" or a list of persona ids / names')
+    import DigiM_Execute as dme
+    ed = data.get("EXECUTION_DEFAULTS") or {}
+    if "PERSONAS_MODE" in ed and str(ed["PERSONAS_MODE"]).upper() not in dme.PERSONAS_MODES:
+        errors.append(f"EXECUTION_DEFAULTS.PERSONAS_MODE: must be one of {', '.join(dme.PERSONAS_MODES)}")
+    for k, lo, hi in (("DISCUSSION_MAX_ROUNDS", 1, dme.DISCUSSION_MAX_ROUNDS_LIMIT), ("DISCUSSION_MAX_TOKENS", 0, None),
+                      ("DISCUSSION_MAX_REMARKS", 2, dme.FREE_TALK_MAX_REMARKS_LIMIT)):
+        if k in ed and (not isinstance(ed[k], int) or isinstance(ed[k], bool) or ed[k] < lo or (hi and ed[k] > hi)):
+            errors.append(f"EXECUTION_DEFAULTS.{k}: must be a whole number from {lo}" + (f" to {hi}" if hi else ""))
+    b = ed.get("DISCUSSION_SPEAKER_BIAS")
+    if b is not None and (not isinstance(b, (int, float)) or isinstance(b, bool) or not 0 <= b <= dme.SPEAKER_BIAS_LIMIT):
+        errors.append(f"EXECUTION_DEFAULTS.DISCUSSION_SPEAKER_BIAS: must be a number from 0 to {dme.SPEAKER_BIAS_LIMIT}")
+    if "DISCUSSION_RULES" in ed and not isinstance(ed["DISCUSSION_RULES"], str):
+        errors.append("EXECUTION_DEFAULTS.DISCUSSION_RULES: must be text")
     if data.get("PERSONA_SOURCE"):
         import DigiM_AgentPersona as dap
         for s in dap._source_list(data["PERSONA_SOURCE"]):

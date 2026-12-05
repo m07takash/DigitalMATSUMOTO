@@ -206,6 +206,14 @@
       const el = $("#flag-" + flagOf[k]);
       if (el && k in d) el.checked = !!d[k];
     }
+    $("#chat-persona-mode").value = d.PERSONAS_MODE || "INDEPENDENT";
+    $("#chat-discussion-rounds").value = d.DISCUSSION_MAX_ROUNDS || 2;
+    $("#chat-discussion-tokens").value = d.DISCUSSION_MAX_TOKENS || 0;
+    $("#chat-discussion-remarks").value = d.DISCUSSION_MAX_REMARKS || 6;
+    $("#chat-discussion-bias").value = d.DISCUSSION_SPEAKER_BIAS ?? 1;
+    $("#chat-discussion-rules").value = typeof d.DISCUSSION_RULES === "string" ? d.DISCUSSION_RULES
+      : ((r && r.persona_modes && r.persona_modes.default_rules) || "");
+    $("#chat-discussion-box").hidden = !["DISCUSSION", "FREE_TALK"].includes($("#chat-persona-mode").value);
     chatState.personality = (r && r.personality) || {};
     $("#chat-po-language").value = chatState.personality.LANGUAGE || "";
     $("#chat-po-style").value = chatState.personality.SPEAKING_STYLE || "";
@@ -220,6 +228,9 @@
     if (o && !(o.personas || []).length) box.innerHTML = '<p class="hint">No matching personas</p>';
   }
   $("#chat-org").addEventListener("change", renderPersonaChoices);
+  $("#chat-persona-mode").addEventListener("change", () => {
+    $("#chat-discussion-box").hidden = !["DISCUSSION", "FREE_TALK"].includes($("#chat-persona-mode").value);
+  });
 
   // ---------- Chat -------------------------------------------------------
   const chatLog = $("#chat-log");
@@ -334,6 +345,14 @@
       const pids = checkedValues("#chat-personas");
       if (pids.length) body.personas = pids;
       if ($("#chat-include-query").checked) body.include_query = true;
+      body.personas_mode = $("#chat-persona-mode").value;
+      if (["DISCUSSION", "FREE_TALK"].includes(body.personas_mode)) {
+        body.discussion_max_rounds = Number($("#chat-discussion-rounds").value || 2);
+        body.discussion_max_remarks = Number($("#chat-discussion-remarks").value || 6);
+        body.discussion_speaker_bias = Number($("#chat-discussion-bias").value || 0);
+        body.discussion_max_tokens = Number($("#chat-discussion-tokens").value || 0);
+        body.discussion_rules = $("#chat-discussion-rules").value;
+      }
     }
     const pers = {};
     const lang = $("#chat-po-language").value.trim(), style = $("#chat-po-style").value.trim();

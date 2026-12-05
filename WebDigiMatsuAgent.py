@@ -549,6 +549,19 @@ def _apply_agent_execution_defaults(agent_data):
     for _k, _attr in _bool_map.items():
         if _k in e:
             setattr(st.session_state, _attr, bool(e[_k]))
+    if str(e.get("PERSONAS_MODE") or "").upper() in dme.PERSONAS_MODES:
+        st.session_state.personas_mode = str(e["PERSONAS_MODE"]).upper()
+    for _k, _attr, _cast in (("DISCUSSION_MAX_ROUNDS", "discussion_max_rounds", int),
+                             ("DISCUSSION_MAX_TOKENS", "discussion_max_tokens", int),
+                             ("DISCUSSION_MAX_REMARKS", "discussion_max_remarks", int),
+                             ("DISCUSSION_SPEAKER_BIAS", "discussion_speaker_bias", float)):
+        if _k in e:
+            try:
+                setattr(st.session_state, _attr, _cast(e[_k]))
+            except (TypeError, ValueError):
+                pass
+    if isinstance(e.get("DISCUSSION_RULES"), str):
+        st.session_state.discussion_rules = e["DISCUSSION_RULES"]
     if "MAX_PERSONAS" in e:
         try:
             _mp = int(e["MAX_PERSONAS"])
@@ -1360,6 +1373,18 @@ def initialize_session_states():
         st.session_state.selected_persona_ids = []
     if 'include_query' not in st.session_state:
         st.session_state.include_query = False
+    if 'personas_mode' not in st.session_state:
+        st.session_state.personas_mode = "INDEPENDENT"
+    if 'discussion_max_rounds' not in st.session_state:
+        st.session_state.discussion_max_rounds = 2
+    if 'discussion_max_tokens' not in st.session_state:
+        st.session_state.discussion_max_tokens = 0
+    if 'discussion_max_remarks' not in st.session_state:
+        st.session_state.discussion_max_remarks = 6
+    if 'discussion_speaker_bias' not in st.session_state:
+        st.session_state.discussion_speaker_bias = 1.0
+    if 'discussion_rules' not in st.session_state:
+        st.session_state.discussion_rules = None
     if 'max_personas' not in st.session_state:
         try:
             _yaml = dmu.read_yaml_file("setting.yaml")
@@ -10755,6 +10780,50 @@ def main():
                           " in chain.PERSONAS=\"THINKING\" steps. Personas picked by hand above"
                           " all run in chain.PERSONAS=\"WEB_UI\" steps."),
                 )
+                _p_modes = {"INDEPENDENT": "Answer independently",
+                            "SEE_OTHERS": "Answer after reading earlier answers",
+                            "DISCUSSION": "Discuss in turn",
+                            "FREE_TALK": "Talk freely (random order)"}
+                _p_mode_now = st.session_state.get("personas_mode", "INDEPENDENT")
+                st.session_state.personas_mode = st.selectbox(
+                    "Persona mode:", list(_p_modes), format_func=_p_modes.get,
+                    index=list(_p_modes).index(_p_mode_now) if _p_mode_now in _p_modes else 0,
+                    help=("Answer independently: in parallel, none sees the others' answers. "
+                          "Answer after reading earlier answers: one by one, each reading the answers already given. "
+                          "Discuss in turn: in rounds, each responding to what has been said so far. "
+                          "Talk freely: the next speaker is drawn at random each time, weighted by how close "
+                          "they are to the theme; someone may speak often, or not at all. "
+                          "A summary step reads every answer in all three."),
+                )
+                if st.session_state.personas_mode in ("DISCUSSION", "FREE_TALK"):
+                    _dc1, _dc2 = st.columns(2)
+                    if st.session_state.personas_mode == "DISCUSSION":
+                        st.session_state.discussion_max_rounds = _dc1.number_input(
+                            "Rounds", min_value=1, max_value=dme.DISCUSSION_MAX_ROUNDS_LIMIT, step=1,
+                            value=int(st.session_state.get("discussion_max_rounds", 2)),
+                            help="Each persona speaks once per round.")
+                    else:
+                        st.session_state.discussion_max_remarks = _dc1.number_input(
+                            "Max remarks", min_value=2, max_value=dme.FREE_TALK_MAX_REMARKS_LIMIT, step=1,
+                            value=int(st.session_state.get("discussion_max_remarks", 6)),
+                            help="How many remarks the talk may have in all.")
+                    st.session_state.discussion_max_tokens = _dc2.number_input(
+                        "Token limit", min_value=0, max_value=200000, step=500,
+                        value=int(st.session_state.get("discussion_max_tokens", 0)),
+                        help=("For the whole discussion. When it is reached, the discussion ends before the "
+                              "next speaker (no remark is cut off). 0 = no limit."))
+                    if st.session_state.personas_mode == "FREE_TALK":
+                        st.session_state.discussion_speaker_bias = st.slider(
+                            "Speaker bias", min_value=0.0, max_value=dme.SPEAKER_BIAS_LIMIT, step=0.5,
+                            value=float(st.session_state.get("discussion_speaker_bias", 1.0)),
+                            help=("0: everyone about equally likely to speak. Higher: the personas closest to the "
+                                  "theme speak more, and those far from it may not speak at all. Nobody speaks "
+                                  "twice in a row, and someone named in the last remark is likely to answer."))
+                    _rules_now = st.session_state.get("discussion_rules")
+                    st.session_state.discussion_rules = st.text_area(
+                        "Ground rules", height=150,
+                        value=dme.DEFAULT_DISCUSSION_RULES if _rules_now is None else _rules_now,
+                        help="Given to every speaker. Leave empty for no rules.")
                 # Worded for both cases: up here the Thinking widgets still hold the
                 # agent's default, not what was just switched in the chat.
                 st.caption(f"{len(st.session_state.selected_persona_ids)} selected. With Thinking Mode and the "
@@ -12492,6 +12561,17 @@ def main():
                                                             st.markdown(_dgu_main.edge_utility_legend_html(), unsafe_allow_html=True)
                                                             _eu_svg = _dgu_main.render_edge_utility_svg(_eu)
                                                             st.markdown(_eu_svg, unsafe_allow_html=True)
+                                                            try:
+                                                                from datetime import datetime as _dt_eu
+                                                                st.download_button(
+                                                                    "📥 Download PNG",
+                                                                    data=_dgu_main.render_edge_utility_png(_eu),
+                                                                    file_name=f"relation_utility_{_gu_rag_name}_{_dt_eu.now():%Y%m%d_%H%M%S}.png",
+                                                                    mime="image/png",
+                                                                    key=f"eu_png_{_gu_rag_name}_{k}_{k2}",
+                                                                )
+                                                            except Exception as _eu_png_e:
+                                                                st.caption(f"_(PNG generation failed: {_eu_png_e})_")
                                                             download_data.append({"role": "analytics",
                                                                                   "content": f"##### {_gu_rag_name} (Relation utility)\n\n{_eu_sum}"})
                                                             download_data.append({"role": "analytics", "html": _eu_svg})
@@ -14195,7 +14275,14 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                     "THINKING_MODE":     st.session_state.thinking_mode,
                     "MAX_PERSONAS":      int(st.session_state.get("max_personas", 3)),
                     "PERSONAS_SELECTED_ONLY": True,
+                    "PERSONAS_MODE":     st.session_state.get("personas_mode", "INDEPENDENT"),
+                    "DISCUSSION_MAX_ROUNDS": int(st.session_state.get("discussion_max_rounds", 2)),
+                    "DISCUSSION_MAX_TOKENS": int(st.session_state.get("discussion_max_tokens", 0)),
+                    "DISCUSSION_MAX_REMARKS": int(st.session_state.get("discussion_max_remarks", 6)),
+                    "DISCUSSION_SPEAKER_BIAS": float(st.session_state.get("discussion_speaker_bias", 1.0)),
                 }
+                if st.session_state.get("discussion_rules") is not None:
+                    _bt_execution["DISCUSSION_RULES"] = st.session_state.discussion_rules
                 if "user_memory_layers_now" in st.session_state:
                     _bt_execution["USER_MEMORY_LAYERS"] = list(st.session_state.user_memory_layers_now or [])
 
@@ -14710,6 +14797,13 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
             # Phase 7: inject PersonaSelector cap into execution
             execution["MAX_PERSONAS"] = int(st.session_state.get("max_personas", 3))
             execution["PERSONAS_SELECTED_ONLY"] = True
+            execution["PERSONAS_MODE"] = st.session_state.get("personas_mode", "INDEPENDENT")
+            execution["DISCUSSION_MAX_ROUNDS"] = int(st.session_state.get("discussion_max_rounds", 2))
+            execution["DISCUSSION_MAX_TOKENS"] = int(st.session_state.get("discussion_max_tokens", 0))
+            execution["DISCUSSION_MAX_REMARKS"] = int(st.session_state.get("discussion_max_remarks", 6))
+            execution["DISCUSSION_SPEAKER_BIAS"] = float(st.session_state.get("discussion_speaker_bias", 1.0))
+            if st.session_state.get("discussion_rules") is not None:
+                execution["DISCUSSION_RULES"] = st.session_state.discussion_rules
             execution["MAX_THINKING_TURNS"] = int(st.session_state.get("max_thinking_turns", 1))
             # Resolve the selected persona IDs into real persona dicts
             _resolved_personas = []

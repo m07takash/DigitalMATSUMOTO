@@ -1765,11 +1765,16 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
     "WEB_SEARCH_ENGINE": "",
     "MAX_PERSONAS": 3,
     "PERSONAS_SELECTED": "ALL",
+    "PERSONAS_MODE": "INDEPENDENT",
+    "DISCUSSION_MAX_ROUNDS": 2,
+    "DISCUSSION_MAX_TOKENS": 0,
+    "DISCUSSION_MAX_REMARKS": 6,
+    "DISCUSSION_SPEAKER_BIAS": 1.0,
     "TIME_MODE": "Real Date"
 }
 ```
 
-`PERSONAS_SELECTED` は、サイドバーの **Personas:** で最初に選ばれているペルソナです（`ORG` を持つエージェントだけ）。`"ALL"` で ORG の全員、`["R0002", "Vincent"]` のような配列で個別に指定します（`persona_id` か名前）。書かなければ誰も選ばれていません。エージェントか ORG を切り替えたときに入り、その後の手での変更はそのまま保たれます。`THINKING` の自動選定が ON なら、**選択中の人の中から**最大 `MAX_PERSONAS` 人が選ばれて答えます（下の「ORG / Persona」を参照）。
+`PERSONAS_SELECTED` は、サイドバーの **Personas:** で最初に選ばれているペルソナです（`ORG` を持つエージェントだけ）。`"ALL"` で ORG の全員、`["R0002", "Vincent"]` のような配列で個別に指定します（`persona_id` か名前）。書かなければ誰も選ばれていません。エージェントか ORG を切り替えたときに入り、その後の手での変更はそのまま保たれます。`THINKING` の自動選定が ON なら、**選択中の人の中から**最大 `MAX_PERSONAS` 人が選ばれて答えます（下の「ORG / Persona」を参照）。`PERSONAS_MODE`（`INDEPENDENT` / `SEE_OTHERS` / `DISCUSSION` / `FREE_TALK`）と `DISCUSSION_MAX_ROUNDS` / `DISCUSSION_MAX_REMARKS` / `DISCUSSION_MAX_TOKENS` / `DISCUSSION_SPEAKER_BIAS` / `DISCUSSION_RULES` は、サイドバーの **Persona mode** とその設定の既定値です（下の「ペルソナの答え方」）。
 
 `TIME_MODE` は Conversation Settings の **Time Setting** の既定値で、`"Real Date"`（実時刻）/ `"Custom Date"`（指定日時）/ `"No Date"`（日付を渡さない）のいずれか。`"Real Date"` を指定すると、セッションを開き直すたびに現在時刻が入り直します。
 
@@ -2581,6 +2586,41 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 - **1人だけ選ばれたとき**: そのペルソナとして回答する（テンプレートエージェントのままにはならない）。比べる相手がいないので、比較・まとめのステップ（`SKIP_IF_SINGLE_PERSONA`）は省く。誰も選ばれていないときも同じ
 - **フォールバック**: 選定失敗 / 0人選定 → UI multiselect の選択のうち先頭から最大N人（全員を初期選択にしていても、選定の失敗で全員が回答しないように上限をかける）
 - **Detail Information**: `_THINKING_RESULT.personas_reason` に選定理由が記録される
+
+**ペルソナの答え方（Persona mode）**:
+
+サイドバーの「Personas:」の下の **Persona mode** で選びます（既定はエージェントの `EXECUTION_DEFAULTS.PERSONAS_MODE`、無ければ `INDEPENDENT`）。まとめ・比較のステップは、どのモードでも全員の発言を読みます。
+
+| モード | 画面の表記 | 進め方 | 各ペルソナが読むもの | 回答の数 |
+|---|---|---|---|---|
+| `INDEPENDENT` | Answer independently | 並列（`MAX_PARALLEL_PERSONAS` 人ずつ） | ターンが始まる前の会話だけ | 人数分 |
+| `SEE_OTHERS` | Answer after reading earlier answers | 選択順に1人ずつ | それに加えて、このターンで先に答えた人の回答 | 人数分 |
+| `DISCUSSION` | Discuss in turn | 巡ごとに選択順で1人ずつ | 議論のここまでの全発言（自分の発言は「あなた」）とグラウンドルール | 人数 × 巡数（上限あり） |
+| `FREE_TALK` | Talk freely (random order) | 毎回、次の発言者を抽選（テーマに近い人ほど当たりやすい） | 同上 | 最大発言数まで（よく話す人・話さない人が出る） |
+
+`DISCUSSION` / `FREE_TALK` を選ぶと、次の設定が出ます。
+
+| 設定 | 対象 | 既定 | 内容 |
+|---|---|---|---|
+| **Rounds**（`DISCUSSION_MAX_ROUNDS`） | DISCUSSION | 2 | 何巡するか（1〜10）。1巡で全員が1回ずつ話す。最後の巡では、結論を述べるよう指示する |
+| **Max remarks**（`DISCUSSION_MAX_REMARKS`） | FREE_TALK | 6 | 発言の総数の上限（2〜30）。最後の発言では、結論を述べるよう指示する |
+| **Token limit**（`DISCUSSION_MAX_TOKENS`） | 両方 | 0（上限なし） | 議論全体の発言のトークン数の上限。達したら次の発言者の前で終わる（発言の途中では切らない） |
+| **Speaker bias**（`DISCUSSION_SPEAKER_BIAS`） | FREE_TALK | 1.0 | 発言者の偏り（0〜3）。0 で全員ほぼ均等、上げるほどテーマに近い人がよく話し、遠い人は一度も話さないこともある |
+| **Ground rules**（`DISCUSSION_RULES`） | 両方 | 組み込みのルール | 全員に渡す議論のルール。空にするとルールなし。組み込みのルールは「前の発言者の主張に具体的に触れる」「同意だけで終わらせない」「繰り返さない」「1回300字程度まで」「人ではなく主張に反論する」 |
+
+**`FREE_TALK` の発言者の決め方**: 議論の最初に1回だけ、質問と各ペルソナの `purpose`（無ければ `act`）を埋め込みで比べ、メンバーの中での近さ（標準化した値 z）を出します。次の発言者は、重み `exp(bias × z)` で毎回抽選します。同じ人は続けて話しません。直前の発言で名前を呼ばれた人（画面の表示名がそのまま本文に出たとき）は、6割の確率で次に話します（呼ばれた人が複数なら6割を分け合う）。各ペルソナには「特定の人に聞きたいことがあれば名前で呼びかけてよい」と伝えています。抽選に使った確率は、各発言の `prompt.discussion.odds` に残ります。偏り具合の目安（5人、テーマへの近さに差がある場合の発言の割合）:
+
+| bias | 最も近い人 | 2番目 | 3番目 | 4番目 | 最も遠い人 |
+|---|---|---|---|---|---|
+| 0 | 2割 | 2割 | 2割 | 2割 | 2割 |
+| 1 | 4割 | 3割 | 1.5割 | 1割 | ほぼ話さない |
+| 3 | 5割 | 4.5割 | まれ | ほぼ話さない | 話さない |
+
+- ほかの人の発言は、その回答の最終プロンプトにだけ入ります。保存する質問文・RAG の検索・メタ検索には入らないので、あとのターンでユーザーの発言として読み戻されることはありません。何を読んだかは、履歴の `prompt.turn_others`（`DISCUSSION` は `名前#巡目`、`FREE_TALK` は `名前@発言番号`）と `prompt.discussion` に残ります。
+- 議論の発言は、1発言1行として履歴に残ります（同じペルソナが何度も並ぶ）。まとめのステップには「Jose（2巡目）」「Domon（発言3）」のように番号付きで渡します。
+- どのモードでも、各ペルソナの会話の記憶は**ターンが始まる前の時点**のものです（以前は、並列で後から始まった人が、先に終えた人の回答を読んでしまうことがありました）。
+- 議論は発言の数だけ LLM を呼ぶので、時間と費用がかかります。必要なら Token limit で抑えます。`FREE_TALK` は最初に埋め込みを1回使います。
+- API では `/run` の `personas_mode` / `discussion_max_rounds` / `discussion_max_remarks` / `discussion_max_tokens` / `discussion_speaker_bias` / `discussion_rules`、`chat_options` の `execution_defaults` と `persona_modes`（モード一覧・上限・組み込みのルール）で扱います。
 
 **サポートエージェント**:
 - `agent_64PersonaMerge.json`: `PERSONA_MERGE="summary"` 時に呼ばれる統合用LLM
@@ -4338,6 +4378,7 @@ curl -s http://localhost:8899/jobs/540f67f1...
 | `thinking_targets` | エージェントの `THINKING.TARGETS` | Thinking に任せる対象のラベル配列（`Habit` / `Web Search` / `RAG Query` / `Books` / `Skills` / `Personas`）。`Skills` を含めると、`DEFAULT` でONになっているだけの BEFORE スキルは Thinking が選んだときだけ走る |
 | `max_thinking_turns` | エージェントの `THINKING.MAX_TURNS` | Thinking を何ターンまで走らせるか（1〜5に自動 clamp）。2以上にすると、sufficient=false のとき予備Web検索→次ターンThinkingを繰り返す。`thinking_mode=true` の時のみ意味を持つ |
 | `max_personas` | （未指定） | PersonaSelector の上限（practice が `PERSONAS="THINKING"` のときだけ意味を持つ） |
+| `personas_mode` | エージェントの `EXECUTION_DEFAULTS.PERSONAS_MODE`（無ければ `INDEPENDENT`） | ペルソナの答え方。`INDEPENDENT`（並列・互いに見ない）/ `SEE_OTHERS`（1人ずつ・先の回答を読む）/ `DISCUSSION`（巡ごとに議論）/ `FREE_TALK`（発言者を毎回抽選）。`discussion_max_rounds`（DISCUSSION、既定 2、1〜10）/ `discussion_max_remarks`（FREE_TALK、既定 6、2〜30）/ `discussion_speaker_bias`（FREE_TALK、既定 1.0、0〜3）/ `discussion_max_tokens`（既定 0 = 上限なし）/ `discussion_rules`（省略で組み込みのルール、`""` でルールなし）は議論のときだけ使う |
 | `match_input_language` | （未指定） | ユーザーが書いた言語で返す（`PERSONALITY.LANGUAGE` を上書き）。同名のフラグ型 SKILL を `skills` で選んでも同じ効果 |
 | `insert_citations` | `true` | 応答本文に `[N]` 引用マーカーを挿入し、末尾に `## Reference Info` セクション（Web / Book のソース一覧）を付ける |
 | `cite_knowledge` | `false` | 応答生成後に判定エージェント（`agent_58KnowledgeUsageSelector.json`）が実際に参照したKNOWLEDGEチャンクを判定し、末尾に `## Reference Knowledge` セクションを付ける（Knowledge Utility スコア併記） |

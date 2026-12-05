@@ -755,6 +755,199 @@ def _resolve_step_personas(chain_personas, in_personas, in_agent_file, execution
     return []
 
 
+# How the personas of a multi-persona step answer:
+#   INDEPENDENT  in parallel, none sees the others (default)
+#   SEE_OTHERS   one by one, each reading the answers already given
+#   DISCUSSION   in rounds, each speaking to what was said so far
+#   FREE_TALK    a discussion with no fixed order: each next speaker is drawn
+#                at random, weighted by how close they are to the theme
+PERSONAS_MODES = ("INDEPENDENT", "SEE_OTHERS", "DISCUSSION", "FREE_TALK")
+DISCUSSION_MAX_ROUNDS_LIMIT = 10
+FREE_TALK_MAX_REMARKS_LIMIT = 30
+SPEAKER_BIAS_LIMIT = 3.0
+# Someone named in the last remark answers next this often, as in a real
+# conversation; how close they are to the theme does not matter for that.
+_ADDRESSED_SHARE = 0.6
+DEFAULT_DISCUSSION_RULES = (
+    "- 前の発言者の主張に具体的に触れてから、自分の考えを述べる（賛成・反対・補足のどれかをはっきりさせる）\n"
+    "- 同意だけで終わらせない。違う視点や見落としがあれば指摘する\n"
+    "- すでに出た内容を繰り返さない\n"
+    "- 1回の発言は短く（300字程度まで）\n"
+    "- 人ではなく主張に対して反論する"
+)
+
+
+def personas_mode(execution):
+    mode = str((execution or {}).get("PERSONAS_MODE") or "").strip().upper()
+    return mode if mode in PERSONAS_MODES else "INDEPENDENT"
+
+
+def _number(execution, key, default, lo, hi, cast=int):
+    try:
+        value = cast(execution.get(key) if execution.get(key) is not None else default)
+    except (TypeError, ValueError):
+        value = default
+    return max(lo, min(value, hi)) if hi is not None else max(lo, value)
+
+
+def _budget_and_rules(execution):
+    budget = _number(execution, "DISCUSSION_MAX_TOKENS", 0, 0, None)
+    # Unset means the built-in rules; an empty string means none.
+    rules = execution.get("DISCUSSION_RULES")
+    return budget, DEFAULT_DISCUSSION_RULES if rules is None else str(rules).strip()
+
+
+def discussion_settings(execution):
+    """(rounds, token budget for the whole discussion — 0 is none, ground rules)."""
+    execution = execution or {}
+    return (_number(execution, "DISCUSSION_MAX_ROUNDS", 2, 1, DISCUSSION_MAX_ROUNDS_LIMIT),) + _budget_and_rules(execution)
+
+
+def free_talk_settings(execution):
+    """(remarks, token budget — 0 is none, ground rules, speaker bias)."""
+    execution = execution or {}
+    return ((_number(execution, "DISCUSSION_MAX_REMARKS", 6, 2, FREE_TALK_MAX_REMARKS_LIMIT),)
+            + _budget_and_rules(execution)
+            + (_number(execution, "DISCUSSION_SPEAKER_BIAS", 1.0, 0.0, SPEAKER_BIAS_LIMIT, float),))
+
+
+def _theme_affinity(personas, query):
+    """How close each persona is to the question, as z-scores within the group:
+    the embedding of the question against what each persona is for. Zeros
+    (everyone alike) when it cannot be measured."""
+    import numpy as _np
+    texts = [f"{p.get('name', '')}: {p.get('purpose') or p.get('act') or (p.get('character_text') or '')[:200]}"
+             for p in personas]
+    try:
+        vecs = _np.array(dmu.embed_texts_batch([(query or " ").replace("\n", " ")] + texts), dtype=float)
+        vecs /= _np.linalg.norm(vecs, axis=1, keepdims=True) + 1e-12
+        sims = vecs[1:] @ vecs[0]
+    except Exception as _e:
+        import logging as _lg_aff
+        _lg_aff.getLogger(__name__).warning(f"speaker affinity unavailable, speakers drawn evenly: {_e}")
+        return [0.0] * len(personas)
+    std = float(sims.std())
+    return [0.0] * len(personas) if std < 1e-6 else [float(x) for x in (sims - sims.mean()) / std]
+
+
+def _speaker_odds(personas, affinity, bias, last):
+    """Probability of each persona speaking next. The last speaker sits out,
+    and whoever it named is likely to answer."""
+    import math as _math
+    odds, named = [], []
+    for p, z in zip(personas, affinity):
+        me = bool(last) and p.get("persona_id") == last.get("persona_id")
+        odds.append(0.0 if me else _math.exp(bias * z))
+        named.append(not me and bool(last) and bool(p.get("name")) and p["name"] in (last.get("text") or ""))
+    rest = [0.0 if n else w for w, n in zip(odds, named)]
+    if any(named) and sum(rest):
+        share_named = [_ADDRESSED_SHARE / sum(named) if n else 0.0 for n in named]
+        share_rest = [(1 - _ADDRESSED_SHARE) * w / sum(rest) for w in rest]
+        return [a + b for a, b in zip(share_named, share_rest)]
+    total = sum(odds) or 1.0
+    return [w / total for w in odds]
+
+
+def _run_personas(personas, execution, run, count_tokens, query=""):
+    """Run a turn's personas by PERSONAS_MODE and yield each finished answer.
+    run(index, persona, others, discussion) -> {"persona_id", "persona_name", "text", ...};
+    `index` numbers the answers (one sub_seq each), so a discussion has more
+    of them than there are personas."""
+    mode = personas_mode(execution)
+    names = [p.get("name", "") for p in personas]
+    if mode == "FREE_TALK":
+        remarks, budget, rules, bias = free_talk_settings(execution)
+        affinity = _theme_affinity(personas, query)
+        rng = random.Random()
+        said, spent = [], 0
+        for k in range(1, remarks + 1):
+            # Checked before each remark: the first always runs, and no remark
+            # is cut off halfway.
+            if budget and spent >= budget:
+                return
+            odds = _speaker_odds(personas, affinity, bias, said[-1] if said else None)
+            p = rng.choices(personas, weights=odds)[0]
+            others = [dict(r, self=r.get("persona_id") == p.get("persona_id")) for r in said]
+            rec = run(len(said), p, others, {
+                "free": True, "remark": k, "remarks": remarks, "participants": names, "rules": rules,
+                # Kept with the remark, so how bias shaped the order can be read back.
+                "odds": {n: round(o, 3) for n, o in zip(names, odds)}})
+            rec["remark"] = k
+            said.append(rec)
+            spent += count_tokens(rec.get("text") or "")
+            yield rec
+        return
+    if mode == "INDEPENDENT":
+        workers = min(len(personas), max(1, int(system_setting_dict.get("MAX_PARALLEL_PERSONAS", 4))))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = [ex.submit(run, i, p, None, None) for i, p in enumerate(personas)]
+            for fut in as_completed(futures):
+                yield fut.result()
+        return
+    if mode == "SEE_OTHERS":
+        said = []
+        for i, p in enumerate(personas):
+            rec = run(i, p, [dict(r) for r in said], None)
+            said.append(rec)
+            yield rec
+        return
+    rounds, budget, rules = discussion_settings(execution)
+    said, spent = [], 0
+    for rnd in range(1, rounds + 1):
+        for p in personas:
+            # Checked before each answer: the first always runs, and no answer
+            # is cut off halfway.
+            if budget and spent >= budget:
+                return
+            others = [dict(r, self=r.get("persona_id") == p.get("persona_id")) for r in said]
+            rec = run(len(said), p, others, {"round": rnd, "rounds": rounds,
+                                             "participants": names, "rules": rules})
+            rec["round"] = rnd
+            said.append(rec)
+            spent += count_tokens(rec.get("text") or "")
+            yield rec
+
+
+def _usable(records):
+    return [r for r in records or [] if r.get("text") and not str(r["text"]).startswith("[ERROR]")]
+
+
+# What a persona reads of the turn so far. Only the final prompt gets it: the
+# stored question, RAG and memory keep the user's words alone.
+def _turn_others_text(others, discussion=None, me=""):
+    said = _usable(others)
+    if not discussion:
+        if not said:
+            return ""
+        return ("\n\n[このターンで先に答えた他のメンバーの発言 — あなたの発言ではない]\n"
+                + "\n\n".join(f"- {r.get('persona_name') or '?'}:\n{r['text']}" for r in said)
+                + "\n\n上の発言を読んだうえで、あなた自身の考えを答えてください。賛成・反対・補足をするときは誰の発言かを示し、"
+                  "すでに出た内容は繰り返さないでください。\n")
+    free = bool(discussion.get("free"))
+    members = "、".join(discussion.get("participants") or [])
+    if free:
+        now, last = discussion.get("remark", 1), discussion.get("remarks", 1)
+        text = (f"\n\n[自由討論 — {now}番目の発言 / 最大{last}発言]\n"
+                f"上の質問について、参加者（{members}）で自由に議論しています。話す順番は決まっていません。あなたは {me} です。\n")
+    else:
+        now, last = discussion.get("round", 1), discussion.get("rounds", 1)
+        text = (f"\n\n[ディスカッション — {now}巡目 / 全{last}巡]\n"
+                f"上の質問について、参加者（{members}）で議論しています。あなたは {me} です。\n")
+    if discussion.get("rules"):
+        text += f"\n[グラウンドルール]\n{discussion['rules']}\n"
+    if said:
+        text += "\n[ここまでの発言]\n" + "\n\n".join(
+            f"- {('あなた（' + me + '）') if r.get('self') else (r.get('persona_name') or '?')}"
+            f"{'' if free else '（' + str(r.get('round', 1)) + '巡目）'}:\n{r['text']}"
+            for r in said) + "\n"
+    text += ("\n" + ("あなたが最初の発言者です。質問に対するあなたの考えを述べてください。" if not said
+                      else ("これが最後の発言です。" if free else "これが最後の巡です。")
+                      + "議論を踏まえて、あなたの結論を述べてください。" if now >= last
+                      else "ここまでのやり取りを受けて発言してください。特定の人に聞きたいことがあれば、名前で呼びかけてかまいません。"
+                      if free else "ここまでのやり取りを受けて、あなたの番の発言をしてください。") + "\n")
+    return text
+
+
 # Phase 6: build user input in include_query form ([Each persona's previous responses] + [Current question])
 def _format_persona_responses_as_query(persona_responses, user_query):
     blobs = []
@@ -898,6 +1091,22 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         seq = _seq_override
     else:
         seq = session.get_seq_history() + 1 if sub_seq == 1 else session.get_seq_history()
+    # A persona answers from the conversation as it stood before the turn.
+    # The others save into the same seq as they finish, so whoever started
+    # later read their answers (and lost the digest, which comes from the
+    # newest seq). Its own earlier steps in the turn stay.
+    if execution.get("_PERSONA_TURN"):
+        _me = (persona or {}).get("persona_id", "")
+        _hist = dict(session.chat_history_dict or {})
+        _cur = _hist.pop(str(seq), None)
+        # In a discussion its own earlier remarks are in the transcript it is
+        # given; read again from memory they would come twice.
+        if _cur and not execution.get("_DISCUSSION"):
+            _own = {k: v for k, v in _cur.items()
+                    if k == "SETTING" or ((v or {}).get("setting") or {}).get("persona_id") == _me}
+            if len(_own) > 1:
+                _hist[str(seq)] = _own
+        session._refresh_history_cache(_hist)
 
     # Declare the agent (apply persona override if specified)
     timestamp_log += "[02.Agent setup start]" + str(datetime.now()) + "<br>"
@@ -1234,9 +1443,11 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         #        Template -> User query -> Situation
         # Summary sits above user_memory because it captures session-scoped
         # confirmed facts that should override generic memory retrieval.
+        _turn_others = _turn_others_text(execution.get("_TURN_OTHERS"), execution.get("_DISCUSSION"),
+                                         (persona or {}).get("name", "") or agent.name)
         query = (
             f'{session_summary_context}{user_memory_context}{knowledge_context}'
-            f'{prompt_template}{user_query}{situation_prompt}{_format_prompt}'
+            f'{prompt_template}{user_query}{_turn_others}{situation_prompt}{_format_prompt}'
         )
     else:
         query = f'{prompt_template}{user_query}{situation_prompt}{_format_prompt}'
@@ -1396,6 +1607,12 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
             "prompt_template": {"setting": prompt_temp_cd},
             "user_memory_context": user_memory_context,
             "user_memory_meta": user_memory_meta,
+            # What this answer read of the turn so far (PERSONAS_MODE).
+            "turn_others": [r.get("persona_name", "") + (f"#{r['round']}" if r.get("round") else f"@{r['remark']}" if r.get("remark") else "")
+                            for r in _usable(execution.get("_TURN_OTHERS"))],
+            "discussion": ({k: v for k, v in execution["_DISCUSSION"].items()
+                            if k in ("round", "rounds", "remark", "remarks", "odds")}
+                           if execution.get("_DISCUSSION") else {}),
             "text": prompt
         }
         response_chat_dict = {
@@ -2435,6 +2652,9 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                     "USER_MEMORY_LAYERS": in_execution.get("USER_MEMORY_LAYERS"),
                     # Propagate the multi-persona parallel-execution flags to the downstream DigiMatsuExecute
                     "_SEQ_OVERRIDE":     in_execution.get("_SEQ_OVERRIDE"),
+                    "_PERSONA_TURN":     in_execution.get("_PERSONA_TURN"),
+                    "_TURN_OTHERS":      in_execution.get("_TURN_OTHERS"),
+                    "_DISCUSSION":       in_execution.get("_DISCUSSION"),
                     "_SUB_SEQ_START":    in_execution.get("_SUB_SEQ_START"),
                     "_SESSION_BASE_PATH": in_execution.get("_SESSION_BASE_PATH", ""),
                     # AgentSearch shared recursion counter — pass-through so nested
@@ -2450,42 +2670,53 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                 _rag_query_text_for_step = in_rag_query_text if i == 0 else ""
 
                 if len(step_personas) >= 2:
-                    # ---- Multi-persona parallel execution ----
-                    yield service_info, user_info, f"[STATUS]chain[{i}] running {len(step_personas)} personas in parallel...", {}
+                    # ---- Multi-persona execution, by PERSONAS_MODE ----
+                    _p_mode = personas_mode(in_execution)
+                    yield service_info, user_info, (
+                        f"[STATUS]chain[{i}] {len(step_personas)} personas: "
+                        + {"INDEPENDENT": "answering in parallel...", "SEE_OTHERS": "answering in turn...",
+                           "DISCUSSION": "discussing...", "FREE_TALK": "talking freely..."}[_p_mode]), {}
                     # Lock in the seq up-front (when _SEQ_OVERRIDE is unset)
                     if execution.get("_SEQ_OVERRIDE") is None:
                         _step_seq = session.get_seq_history() + 1 if sub_seq == 1 else session.get_seq_history()
                         execution["_SEQ_OVERRIDE"] = _step_seq
                     _persona_responses = []
-                    _max_workers = min(len(step_personas),
-                                       max(1, int(system_setting_dict.get("MAX_PARALLEL_PERSONAS", 4))))
 
-                    def _run_step_persona(p_idx, persona):
+                    def _run_step_persona(p_idx, persona, others, discussion):
                         local_sub_seq = sub_seq + p_idx
                         local_resp = ""
+                        _p_exec = dict(execution, _PERSONA_TURN=True, _TURN_OTHERS=others or None,
+                                       _DISCUSSION=discussion)
                         try:
                             for _r_svc, _r_usr, _chunk, _exp, _oref in DigiMatsuExecute(
                                     service_info, user_info, session_id, session_name, agent_file, model_type,
                                     local_sub_seq, user_input, import_contents, situation, overwrite_items,
-                                    add_knowledge, prompt_temp_cd, execution, seq_limit, sub_seq_limit,
+                                    add_knowledge, prompt_temp_cd, _p_exec, seq_limit, sub_seq_limit,
                                     persona=persona, rag_query_text=_rag_query_text_for_step):
                                 if _chunk and not _chunk.startswith("[STATUS]"):
                                     local_resp += _chunk
                         except Exception as _e:
                             local_resp = f"[ERROR] {_e}"
-                        return persona, local_sub_seq, local_resp
+                        return {"persona_id": persona.get("persona_id", ""), "persona_name": persona.get("name", ""),
+                                "sub_seq": local_sub_seq, "text": local_resp}
 
-                    with ThreadPoolExecutor(max_workers=_max_workers) as _ex:
-                        _futures = [_ex.submit(_run_step_persona, _i, _p) for _i, _p in enumerate(step_personas)]
-                        for _fut in as_completed(_futures):
-                            _p, _ss, _resp = _fut.result()
-                            _persona_responses.append({
-                                "persona_id": _p.get("persona_id", ""),
-                                "persona_name": _p.get("name", ""),
-                                "sub_seq": _ss,
-                                "text": _resp,
-                            })
-                            yield service_info, user_info, f"[STATUS]chain[{i}] {_p.get('name','?')} done", {}
+                    _eng = agent.agent["ENGINE"].get("LLM") or {}
+
+                    def _count(text):
+                        try:
+                            return dmu.count_token(_eng.get("TOKENIZER"), _eng.get("MODEL"), text)
+                        except Exception:
+                            return len(text)
+
+                    for _rec in _run_personas(step_personas, in_execution, _run_step_persona, _count,
+                                              query=_rag_query_text_for_step or user_input):
+                        _rnd, _rmk = _rec.get("round"), _rec.get("remark")
+                        # The merged text says which remark it was: one persona speaks more than once.
+                        _persona_responses.append(dict(_rec, persona_name=(
+                            f"{_rec['persona_name']}（{_rnd}巡目）" if _rnd
+                            else f"{_rec['persona_name']}（発言{_rmk}）" if _rmk else _rec["persona_name"])))
+                        yield service_info, user_info, (f"[STATUS]chain[{i}] {_rec['persona_name']} done"
+                                                        + (f" (round {_rnd})" if _rnd else f" (remark {_rmk})" if _rmk else "")), {}
 
                     # Sort by sub_seq (stabilize save order)
                     _persona_responses.sort(key=lambda r: r["sub_seq"])
@@ -2510,8 +2741,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                         service_info, user_info, session_id, session_name, agent.support_agent
                     )
 
-                    # Advance sub_seq by N
-                    sub_seq += len(step_personas) - 1   # The loop tail adds +1, so the total is N
+                    # Advance sub_seq by the number of answers (a discussion has more than one per persona)
+                    sub_seq += len(_persona_responses) - 1   # The loop tail adds +1
 
                 else:
                     # ---- Existing path: single-persona execution (or in_persona) ----
@@ -2943,21 +3174,35 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
         e["_SUB_SEQ_START"] = idx + 1   # split sub_seq per persona
         e["SAVE_DIGEST"] = False         # multi-persona skips digest generation
         e["_NO_UNLOCK"] = True            # each persona's Practice does not UNLOCK (this wrapper does it once at the end)
+        e["_PERSONA_TURN"] = True
         return e
 
-    def _run_one(idx, persona):
+    _p_mode = personas_mode(in_execution)
+
+    def _run_one(idx, persona, others=None, discussion=None):
         last_oref = {}
+        _e = _make_exec(idx)
+        if others:
+            _e["_TURN_OTHERS"] = others
+        if discussion:
+            _e["_DISCUSSION"] = discussion
+        _text = ""
+        rec = {"persona_id": persona.get("persona_id", ""), "persona_name": persona.get("name", ""),
+               "persona": persona, "err": None}
         try:
             # Practice yields a 4-tuple (service_info, user_info, response_chunk, output_reference)
             for _yielded in DigiMatsuExecute_Practice(
                     service_info, user_info, session_id, session_name,
                     in_agent_file, user_query, in_contents, in_situation,
-                    in_overwrite_items, in_add_knowledge, _make_exec(idx),
+                    in_overwrite_items, in_add_knowledge, _e,
                     in_persona=persona, in_rag_query_text=in_rag_query_text):
                 if isinstance(_yielded, tuple) and len(_yielded) >= 4:
                     _oref = _yielded[3]
                     if _oref:
                         last_oref = _oref
+                    _chunk = _yielded[2]
+                    if isinstance(_chunk, str) and _chunk and not _chunk.startswith("[STATUS]"):
+                        _text += _chunk
         except Exception as e:
             _ctx = {
                 "where": "DigiMatsuExecute_MultiPersona._run_one",
@@ -2975,26 +3220,40 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
                 dms.save_global_error_log(e, context=_ctx)
             except Exception:
                 pass
-            return persona, str(e), last_oref
-        return persona, None, last_oref
+            rec["err"] = str(e)
+        rec["text"], rec["oref"] = _text, last_oref
+        return rec
 
-    yield service_info, user_info, f"[STATUS]Running {len(in_personas)} personas in parallel...", {}
+    yield service_info, user_info, (f"[STATUS]Running {len(in_personas)} personas: "
+                                    + {"INDEPENDENT": "answering in parallel...", "SEE_OTHERS": "answering in turn...",
+                                       "DISCUSSION": "discussing...", "FREE_TALK": "talking freely..."}[_p_mode]), {}
+
+    try:
+        _eng = (dma.DigiM_Agent(in_agent_file).agent["ENGINE"].get("LLM") or {})
+    except Exception:
+        _eng = {}
+
+    def _count(text):
+        try:
+            return dmu.count_token(_eng.get("TOKENIZER"), _eng.get("MODEL"), text)
+        except Exception:
+            return len(text)
 
     errors = []
     try:
-        with ThreadPoolExecutor(max_workers=max_workers) as ex:
-            futures = {ex.submit(_run_one, i, p): (i, p) for i, p in enumerate(in_personas)}
-            done_count = 0
-            for fut in as_completed(futures):
-                persona, err, _oref = fut.result()
-                done_count += 1
-                pid = persona.get("persona_id", "")
-                pname = persona.get("name", "")
-                if err:
-                    errors.append((pid, err))
-                    yield service_info, user_info, f"[STATUS]{pid}({pname}) error: {err}", {}
-                else:
-                    yield service_info, user_info, f"[STATUS]{pid}({pname}) done ({done_count}/{len(in_personas)})", {}
+        done_count = 0
+        for rec in _run_personas(in_personas, in_execution, _run_one, _count,
+                                 query=in_rag_query_text or user_query):
+            done_count += 1
+            pid, pname, err = rec["persona_id"], rec["persona_name"], rec["err"]
+            if err:
+                errors.append((pid, err))
+                yield service_info, user_info, f"[STATUS]{pid}({pname}) error: {err}", {}
+            else:
+                yield service_info, user_info, (f"[STATUS]{pid}({pname}) done ({done_count}"
+                                                + (f", round {rec['round']})" if rec.get("round")
+                                                   else f", remark {rec['remark']})" if rec.get("remark")
+                                                   else f"/{len(in_personas)})")), {}
 
         # After completion: mark this seq with MEMORY_FLG="N" (so multi-persona responses are excluded from next-turn memory)
         try:

@@ -631,6 +631,14 @@ def edge_utility_summary_lines(eu):
 
 def render_edge_utility_png(eu, width=880, height=500, dpi=150):
     """PNG of render_edge_utility_svg with the legend drawn in."""
+    # ~0.5 s a call and only a download button uses it in the WebUI, so it is
+    # kept like render_unified_png's.
+    try:
+        _pk = ("edge_utility", _usage_fingerprint(eu), width, height, dpi)
+    except Exception:
+        _pk = None
+    if _pk is not None and _pk in _PNG_CACHE:
+        return _PNG_CACHE[_pk]
     import io
     import matplotlib
     matplotlib.use("Agg")
@@ -642,7 +650,7 @@ def render_edge_utility_png(eu, width=880, height=500, dpi=150):
     fig = plt.figure(figsize=(width / dpi, height / dpi), dpi=dpi)
     if not rows:
         buf = io.BytesIO(); fig.savefig(buf, format="png"); plt.close(fig)
-        return buf.getvalue()
+        return _png_cache_put(_pk, buf.getvalue())
     lo, hi, thr = _eu_range(eu)
     ax = fig.add_axes([0.09, 0.11, 0.88, 0.66])
     ax.set_xlim(lo, hi); ax.set_ylim(lo, hi)
@@ -675,7 +683,7 @@ def render_edge_utility_png(eu, width=880, height=500, dpi=150):
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor="#ffffff")
     plt.close(fig)
-    return buf.getvalue()
+    return _png_cache_put(_pk, buf.getvalue())
 
 
 def edge_utility_summary_md(eu):

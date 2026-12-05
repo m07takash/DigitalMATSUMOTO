@@ -1751,11 +1751,16 @@ Optional top-level block on the agent JSON. Holds this agent's defaults for the 
     "WEB_SEARCH_ENGINE": "",
     "MAX_PERSONAS": 3,
     "PERSONAS_SELECTED": "ALL",
+    "PERSONAS_MODE": "INDEPENDENT",
+    "DISCUSSION_MAX_ROUNDS": 2,
+    "DISCUSSION_MAX_TOKENS": 0,
+    "DISCUSSION_MAX_REMARKS": 6,
+    "DISCUSSION_SPEAKER_BIAS": 1.0,
     "TIME_MODE": "Real Date"
 }
 ```
 
-`PERSONAS_SELECTED` is what starts out selected under **Personas:** in the sidebar (agents with an `ORG` only): `"ALL"` for everyone in the ORG, or a list such as `["R0002", "Vincent"]` (`persona_id` or name). Nothing is selected without it. It is applied when the agent or the ORG is switched; changes made by hand afterwards stay. With the `THINKING` auto-select on, up to `MAX_PERSONAS` **of the selected ones** are picked and answer (see "ORG / Persona" below).
+`PERSONAS_SELECTED` is what starts out selected under **Personas:** in the sidebar (agents with an `ORG` only): `"ALL"` for everyone in the ORG, or a list such as `["R0002", "Vincent"]` (`persona_id` or name). Nothing is selected without it. It is applied when the agent or the ORG is switched; changes made by hand afterwards stay. With the `THINKING` auto-select on, up to `MAX_PERSONAS` **of the selected ones** are picked and answer (see "ORG / Persona" below). `PERSONAS_MODE` (`INDEPENDENT` / `SEE_OTHERS` / `DISCUSSION` / `FREE_TALK`) and `DISCUSSION_MAX_ROUNDS` / `DISCUSSION_MAX_REMARKS` / `DISCUSSION_MAX_TOKENS` / `DISCUSSION_SPEAKER_BIAS` / `DISCUSSION_RULES` are the defaults of **Persona mode** and its settings in the sidebar (see "How the personas answer" below).
 
 `TIME_MODE` is the default for **Time Setting** in Conversation Settings — one of `"Real Date"` (wall clock), `"Custom Date"` (a fixed timestamp) or `"No Date"` (no date handed to the agent). With `"Real Date"`, reopening a session re-stamps the current time.
 
@@ -2545,6 +2550,41 @@ When `chain.PERSONAS = "THINKING"`, [`agent_65PersonaSelector.json`](user/common
 - **When only one is picked**: the turn answers as that persona (not as the template agent). With nothing to compare, the comparison / summary step (`SKIP_IF_SINGLE_PERSONA`) is dropped; the same goes when none is picked
 - **Fallback**: Selection failure / 0 selected -> the first N of the UI multiselect selection (capped, so a failed pick does not have everyone answer when everyone is selected initially)
 - **Detail Information**: The selection reasons are recorded in `_THINKING_RESULT.personas_reason`
+
+**How the personas answer (Persona mode)**:
+
+Chosen with **Persona mode** under "Personas:" in the sidebar (default: the agent's `EXECUTION_DEFAULTS.PERSONAS_MODE`, else `INDEPENDENT`). A summary / comparison step reads every remark in all modes.
+
+| Mode | On screen | How it runs | What each persona reads | Answers |
+|---|---|---|---|---|
+| `INDEPENDENT` | Answer independently | In parallel (`MAX_PARALLEL_PERSONAS` at a time) | The conversation as it stood before the turn | One per persona |
+| `SEE_OTHERS` | Answer after reading earlier answers | One by one, in the selected order | That, plus the answers already given in this turn | One per persona |
+| `DISCUSSION` | Discuss in turn | In rounds, one by one in the selected order | Every remark of the discussion so far (its own marked "you") and the ground rules | Personas × rounds (capped) |
+| `FREE_TALK` | Talk freely (random order) | Each next speaker is drawn at random (those closer to the theme more often) | Same as above | Up to the max remarks (some talk a lot, some not at all) |
+
+`DISCUSSION` / `FREE_TALK` show these settings:
+
+| Setting | For | Default | What it does |
+|---|---|---|---|
+| **Rounds** (`DISCUSSION_MAX_ROUNDS`) | DISCUSSION | 2 | How many rounds (1-10); everyone speaks once per round. The last round is asked for a conclusion |
+| **Max remarks** (`DISCUSSION_MAX_REMARKS`) | FREE_TALK | 6 | Cap on the number of remarks (2-30). The last remark is asked for a conclusion |
+| **Token limit** (`DISCUSSION_MAX_TOKENS`) | both | 0 (none) | Cap on the tokens of all remarks together. When reached, the discussion ends before the next speaker (no remark is cut off) |
+| **Speaker bias** (`DISCUSSION_SPEAKER_BIAS`) | FREE_TALK | 1.0 | How uneven the speakers are (0-3). 0: everyone about equally; higher: those closest to the theme talk more, and those far from it may not speak at all |
+| **Ground rules** (`DISCUSSION_RULES`) | both | Built-in rules | Rules given to every speaker; empty means none. The built-in ones: respond to the previous speaker's point, do not just agree, do not repeat, about 300 characters per remark, argue with points rather than people |
+
+**How `FREE_TALK` picks speakers**: once, at the start, the question is compared by embedding with each persona's `purpose` (else `act`), giving each member's closeness within the group as a z-score. Each next speaker is drawn with weight `exp(bias × z)`. Nobody speaks twice in a row. Someone named in the last remark (their display name appearing in the text) speaks next 60% of the time (shared when several are named); each persona is told it may address someone by name. The odds used for each draw are kept in the remark's `prompt.discussion.odds`. A rough guide (5 personas whose closeness to the theme differs; share of the remarks):
+
+| bias | Closest | 2nd | 3rd | 4th | Farthest |
+|---|---|---|---|---|---|
+| 0 | 20% | 20% | 20% | 20% | 20% |
+| 1 | 40% | 30% | 15% | 10% | almost never |
+| 3 | 50% | 45% | rarely | almost never | never |
+
+- The others' remarks go into that answer's final prompt only. They are not part of the stored question, the RAG search or the meta search, so they do not come back as the user's words later. What was read is kept in the history as `prompt.turn_others` (`name#round` in `DISCUSSION`, `name@remark` in `FREE_TALK`) and `prompt.discussion`.
+- Each remark is its own row in the history (a persona can appear many times). The summary step gets them numbered, such as "Jose（2巡目）" or "Domon（発言3）".
+- In every mode each persona's conversation memory is **as it stood before the turn** (before, a persona that started later in parallel could read the answers of those that finished first).
+- A discussion calls the LLM once per remark, so it takes time and money; Token limit keeps it in check. `FREE_TALK` also uses one embedding call at the start.
+- In the API: `personas_mode` / `discussion_max_rounds` / `discussion_max_remarks` / `discussion_max_tokens` / `discussion_speaker_bias` / `discussion_rules` on `/run`, and `execution_defaults` plus `persona_modes` (modes, caps, built-in rules) in `chat_options`.
 
 **Support agents**:
 - `agent_64PersonaMerge.json`: The integration LLM called when `PERSONA_MERGE="summary"`
@@ -4279,6 +4319,7 @@ API default values are used for omitted parameters. When the agent has `EXECUTIO
 | `thinking_targets` | the agent's `THINKING.TARGETS` | Labels for what Thinking may decide (`Habit` / `Web Search` / `RAG Query` / `Books` / `Skills` / `Personas`). With `Skills` included, a BEFORE skill that is on only because of its `DEFAULT` runs only when Thinking keeps it |
 | `max_thinking_turns` | the agent's `THINKING.MAX_TURNS` | Upper bound on Thinking iterations (auto-clamped to 1–5). With 2+ turns, if Thinking returns `sufficient=false` a reserve web search runs and feeds the next Thinking turn. Only meaningful when `thinking_mode=true` |
 | `max_personas` | (unset) | Cap for PersonaSelector (only meaningful when the practice uses `PERSONAS="THINKING"`) |
+| `personas_mode` | The agent's `EXECUTION_DEFAULTS.PERSONAS_MODE` (else `INDEPENDENT`) | How the personas answer: `INDEPENDENT` (parallel, none sees the others) / `SEE_OTHERS` (one by one, reading earlier answers) / `DISCUSSION` (in rounds) / `FREE_TALK` (speaker drawn each time). `discussion_max_rounds` (DISCUSSION, default 2, 1-10) / `discussion_max_remarks` (FREE_TALK, default 6, 2-30) / `discussion_speaker_bias` (FREE_TALK, default 1.0, 0-3) / `discussion_max_tokens` (default 0 = none) / `discussion_rules` (omitted: built-in rules, `""`: none) apply only to discussions |
 | `match_input_language` | (unset) | Reply in the language the user wrote in, overriding `PERSONALITY.LANGUAGE`. Selecting the same-named flag skill through `skills` has the same effect |
 | `insert_citations` | `true` | Insert `[N]` citation markers into the response body and append a `## Reference Info` section listing Web / Book sources |
 | `cite_knowledge` | `false` | After the response, a dedicated selector agent (`agent_58KnowledgeUsageSelector.json`) decides which KNOWLEDGE chunks were actually referenced and appends a `## Reference Knowledge` section (Knowledge Utility scores included) |
