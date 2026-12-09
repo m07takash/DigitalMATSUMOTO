@@ -2887,7 +2887,7 @@ def _explanation_block(state_base, template_name, fallback_agent, ctx_builder, l
     return _h[_sel]["response"]
 
 
-def _graph_utility_pane(graph_names, agent_graph_rags):
+def _graph_utility_pane(graph_names, agent_graph_rags, persona_define_code=None):
     """Graph view inside Knowledge Explorer — pure "graph state" browser
     (not per-turn). 5 tabs:
       1. Overview       : total counts / type & domain distribution / hubs / predicates
@@ -2916,6 +2916,14 @@ def _graph_utility_pane(graph_names, agent_graph_rags):
         return
     _graph = dmg_graph.filter_active(_graph_raw)
     _dic = dmg_graph.load_dictionary(_gdir)
+    # Personas picked in the sidebar narrow the views to their own rows, as
+    # their FILTER narrows the vector collections. Editing stays on the whole
+    # file: its row indices point into _graph_raw.
+    _self_names = dmg_graph.self_names_from_define_code(_rag_entry or {}, persona_define_code)
+    if (_rag_entry or {}).get("SCOPE_TO_SELF") and _self_names:
+        _graph = dmg_graph.scoped_view(_graph, _dic, _self_names)
+        st.caption(f"Persona: {' / '.join(_self_names)} — overview and graph show only their rows. "
+                   "Node / edge editing still lists the whole graph.")
     _stats = dgu.graph_overview_stats(_graph)
     _t = _stats["totals"]
     st.caption(f"📁 `{_gdir}` — Nodes:{_t['Nodes']} / Edges:{_t['Edges']} / "
@@ -3958,6 +3966,32 @@ def _knowledge_explorer():
 
     # Extract data sources from the selected agent's KNOWLEDGE/BOOK
     _agent_data = st.session_state.get("agent_data", {})
+
+    # Compose the union of define_code from the selected personas (used by per-DATA FILTER in KNOWLEDGE)
+    _persona_define_code = {}
+    try:
+        _sel_pids = list(st.session_state.get("selected_persona_ids") or [])
+        if _sel_pids and st.session_state.get("selected_org"):
+            _cands = dap.find_personas_by_org(
+                st.session_state.selected_org,
+                template_agent=st.session_state.get("agent_file"),
+                persona_files=_agent_data.get("PERSONA_FILES") or None,
+                source=_agent_data.get("PERSONA_SOURCE"),
+            )
+            _pid_map = {p["persona_id"]: p for p in _cands}
+            for _pid in _sel_pids:
+                _p = _pid_map.get(_pid)
+                if not _p:
+                    continue
+                for _ck, _cv in (_p.get("define_code") or {}).items():
+                    _vals = _cv if isinstance(_cv, list) else [_cv]
+                    _cur = _persona_define_code.setdefault(_ck, [])
+                    for _x in _vals:
+                        if _x not in ("", None) and _x not in _cur:
+                            _cur.append(_x)
+    except Exception:
+        _persona_define_code = {}
+
     _agent_db_names = set()
     _agent_pi_names = set()
     _agent_graph_names = set()
@@ -4008,7 +4042,7 @@ def _knowledge_explorer():
 
     # Graph view is a self-contained pane (usage overlays + tables) — render and exit.
     if _source_type == "Graph":
-        _graph_utility_pane(_graph_names, _agent_graph_rags)
+        _graph_utility_pane(_graph_names, _agent_graph_rags, _persona_define_code)
         return
 
     _is_page_index = (_source_type == "PageIndex")
@@ -4310,30 +4344,6 @@ def _knowledge_explorer():
                 _col_to_rag_name[_dn] = _rag_name_v
 
     # Fetch data (use cache if present)
-    # Compose the union of define_code from the selected personas (used by per-DATA FILTER in KNOWLEDGE)
-    _persona_define_code = {}
-    try:
-        _sel_pids = list(st.session_state.get("selected_persona_ids") or [])
-        if _sel_pids and st.session_state.get("selected_org"):
-            _cands = dap.find_personas_by_org(
-                st.session_state.selected_org,
-                template_agent=st.session_state.get("agent_file"),
-                persona_files=_agent_data.get("PERSONA_FILES") or None,
-                source=_agent_data.get("PERSONA_SOURCE"),
-            )
-            _pid_map = {p["persona_id"]: p for p in _cands}
-            for _pid in _sel_pids:
-                _p = _pid_map.get(_pid)
-                if not _p:
-                    continue
-                for _ck, _cv in (_p.get("define_code") or {}).items():
-                    _vals = _cv if isinstance(_cv, list) else [_cv]
-                    _cur = _persona_define_code.setdefault(_ck, [])
-                    for _x in _vals:
-                        if _x not in ("", None) and _x not in _cur:
-                            _cur.append(_x)
-    except Exception:
-        _persona_define_code = {}
 
     # Collection (DATA_NAME) -> DATA entry (with FILTER) map
     _data_entry_map = {}

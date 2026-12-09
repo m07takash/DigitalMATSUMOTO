@@ -1060,6 +1060,22 @@ def scope_to_self_rows(graph, self_ids):
     return {**graph, "edges": edges}, pages
 
 
+def scoped_view(graph, dictionary, self_names):
+    """The speakers' part of the graph for browsing: their rows' edges, the
+    nodes those edges touch, and only the props their rows wrote."""
+    self_ids = _node_ids_for_names(graph, dictionary, self_names)
+    scoped, pages = scope_to_self_rows(graph, self_ids)
+    keep = set(self_ids) | {e["source"] for e in scoped["edges"]} | {e["target"] for e in scoped["edges"]}
+    nodes = {}
+    for nid in keep:
+        if nid not in graph.get("nodes", {}):
+            continue
+        n = dict(graph["nodes"][nid])
+        n["props"] = {k: v for k, v in (n.get("props") or {}).items() if v.get("source_id") in pages}
+        nodes[nid] = n
+    return {**scoped, "nodes": nodes}
+
+
 def search_graph(query, graph_dir, policy, query_vecs=None, meta_dates=None,
                    queries=None, self_names=None):
     """Core retrieval: paths between seeds (protected) + hop-ascending
