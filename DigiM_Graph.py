@@ -1023,8 +1023,45 @@ def _edge_score(edge, boost_domains, domain_bonus):
     return score
 
 
+def self_names_from_define_code(rag, define_code):
+    """Speaker names taken from the agent's DEFINE_CODE (SELF_FROM_DEFINE_CODE
+    names the key, e.g. USER_NAME). One agent file can speak as several
+    personas, and DEFINE_CODE is what the persona swaps in."""
+    keys = rag.get("SELF_FROM_DEFINE_CODE") or []
+    if isinstance(keys, str):
+        keys = [keys]
+    names = []
+    for k in keys:
+        v = (define_code or {}).get(k)
+        for x in (v if isinstance(v, list) else [v]):
+            if str(x or "").strip():
+                names.append(str(x).strip())
+    return names
+
+
+def _node_ids_for_names(graph, dictionary, names):
+    wanted = {str(n).strip() for n in names if str(n).strip()}
+    for mention, cname in (dictionary or {}).get("aliases", {}).items():
+        if mention in wanted:
+            wanted.add(cname)
+    return {nid for nid, n in graph.get("nodes", {}).items()
+            if n.get("name") in wanted or wanted & set(n.get("aliases") or [])}
+
+
+def scope_to_self_rows(graph, self_ids):
+    """Keep only what was written in the same source rows as the speaker's own
+    edges. Concepts are shared between personas, so following edges out of a
+    shared node would otherwise pull in another persona's values."""
+    pages = set()
+    for e in graph.get("edges", []):
+        if e.get("source") in self_ids or e.get("target") in self_ids:
+            pages |= set(e.get("source_ids") or [])
+    edges = [e for e in graph.get("edges", []) if pages & set(e.get("source_ids") or [])]
+    return {**graph, "edges": edges}, pages
+
+
 def search_graph(query, graph_dir, policy, query_vecs=None, meta_dates=None,
-                   queries=None):
+                   queries=None, self_names=None):
     """Core retrieval: paths between seeds (protected) + hop-ascending
     neighborhoods, capped by EDGE_LIMIT / FANOUT_LIMIT.
     Returns dict with seeds / paths / edges (selected) / domains / seed_trace.
@@ -1037,6 +1074,11 @@ def search_graph(query, graph_dir, policy, query_vecs=None, meta_dates=None,
     raw = load_graph(graph_dir)
     graph = filter_active(raw)
     dictionary = load_dictionary(graph_dir)
+    self_ids = _node_ids_for_names(graph, dictionary, self_names or [])
+    self_pages = None
+    if policy.get("SCOPE_TO_SELF"):
+        # No speaker resolved means no persona's rows, not everyone's.
+        graph, self_pages = scope_to_self_rows(graph, self_ids)
     adj = _adjacency(graph)
 
     hops = int(policy.get("HOPS", 2))
@@ -1046,6 +1088,13 @@ def search_graph(query, graph_dir, policy, query_vecs=None, meta_dates=None,
 
     _all_queries = list(queries) if queries else [query]
     seeds, seed_trace = link_entities_multi(_all_queries, graph, dictionary, query_vecs)
+    # The speaker is a seed even when the question doesn't name them: an
+    # answer in the persona's voice draws on their own values every turn.
+    for _sid in self_ids:
+        seeds[_sid] = max(seeds.get(_sid, 0.0), 1.0)
+    if self_ids:
+        seed_trace.append({"query": "(self)", "matches_raw": [],
+                           "matches_normalized": [graph["nodes"][i].get("name", "") for i in self_ids]})
     boost_domains = set()
     for _q in _all_queries:
         boost_domains |= detect_domains(_q, graph)
@@ -1098,7 +1147,8 @@ def search_graph(query, graph_dir, policy, query_vecs=None, meta_dates=None,
 
     return {"graph": graph, "seeds": seeds, "paths": paths,
             "selected": selected, "boost_domains": boost_domains,
-            "seed_trace": seed_trace, "queries": _all_queries}
+            "seed_trace": seed_trace, "queries": _all_queries,
+            "self_pages": self_pages}
 
 
 # ----------------------------------------------------- context assembly ----
@@ -1328,6 +1378,8 @@ def self_node_ids(graph, rag, agent_data=None):
     voice says 私, not its own name, so these count as present in every answer.
     RAG config SELF_NODES lists them; otherwise the agent's own names."""
     names = list(rag.get("SELF_NODES") or [])
+    if isinstance(agent_data, dict):
+        names += self_names_from_define_code(rag, agent_data.get("DEFINE_CODE"))
     if not names and isinstance(agent_data, dict):
         names = [agent_data.get(k) for k in ("NAME", "DISPLAY_NAME") if agent_data.get(k)]
     wanted = {str(n).strip() for n in names if str(n).strip()}
@@ -1445,7 +1497,8 @@ def analyze_edge_utility(query, response_text, rag, refs, agent_data=None, corpu
     }
 
 
-def build_graph_context(query, rag, exec_info=None, query_vecs=None, meta_searches=None):
+def build_graph_context(query, rag, exec_info=None, query_vecs=None, meta_searches=None,
+                        define_code=None):
     """Entry point used by DigiM_Context.create_rag_context (RETRIEVER='Graph').
     Returns (rag_context, rag_selected) in the same shape the Vector /
     PageIndex paths produce: context string + list of log-format strings.
@@ -1480,7 +1533,8 @@ def build_graph_context(query, rag, exec_info=None, query_vecs=None, meta_search
     for rd in data_list:
         graph_dir = resolve_graph_dir(rd["DATA_NAME"])
         result = search_graph(query, graph_dir, rag, query_vecs=query_vecs,
-                                queries=_multi_queries)
+                                queries=_multi_queries,
+                                self_names=self_names_from_define_code(rag, define_code))
         # Stash seed trace for downstream Detail / Analytics rendering.
         if isinstance(exec_info, dict):
             _traces = exec_info.setdefault("_GRAPH_SEED_TRACES", {})
@@ -1548,7 +1602,9 @@ def build_graph_context(query, rag, exec_info=None, query_vecs=None, meta_search
         state_lines = []
         for nid in result["seeds"]:
             node = graph["nodes"].get(nid, {})
-            props = {k: v for k, v in node.get("props", {}).items() if v.get("value")}
+            props = {k: v for k, v in node.get("props", {}).items() if v.get("value")
+                     and (result.get("self_pages") is None
+                          or v.get("source_id") in result["self_pages"])}
             if props:
                 items = [f'{k}={v["value"]}' for k, v in list(props.items())[:props_limit]]
                 state_lines.append(f'・{node.get("name","")}: {", ".join(items)}\n')

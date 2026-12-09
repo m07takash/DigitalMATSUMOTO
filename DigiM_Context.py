@@ -469,7 +469,8 @@ def create_rag_context(query, query_vecs=[], rags=[], exec_info={}, meta_searche
             try:
                 rag_context, rag_selected = dmg.build_graph_context(
                     query, rag, exec_info=exec_info,
-                    query_vecs=query_vecs, meta_searches=meta_searches)
+                    query_vecs=query_vecs, meta_searches=meta_searches,
+                    define_code=define_code)
             except Exception as _ge:
                 logger.warning(f"Graph retrieval failed ({rag.get('RAG_NAME','')}): {_ge}")
                 rag_context, rag_selected = "", []

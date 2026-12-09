@@ -2163,6 +2163,8 @@ Injects **paths between seed entities plus neighborhoods** from a *pure-structur
 | `DOMAIN_BONUS` | Score multiplier for edges whose domain the query names explicitly (default 1.3) |
 | `PROPS_LIMIT` | Max number of seed-node states (props) shown in context (default 5) |
 | `SELF_NODES` | Node names that stand for the speaker. Answers are written in the persona's first person (私), so its own name rarely appears; Knowledge Utility's per-relation judgement treats these as always present in the answer. Defaults to the agent's `NAME` / `DISPLAY_NAME` |
+| `SELF_FROM_DEFINE_CODE` | Key in `DEFINE_CODE` that holds the speaker's node name (e.g. `"USER_NAME"`). For one agent that answers as several personas (each persona swaps in its own `DEFINE_CODE`). The name becomes a seed even when the question doesn't mention it, and is added to `SELF_NODES` |
+| `SCOPE_TO_SELF` | When `true`, only edges and states built from the same source rows (Notion pages) as the speaker's own edges are used. Keeps other personas' values out when concept nodes are shared between personas. Returns nothing when no speaker is resolved |
 
 Context is injected as three blocks: `paths` (oriented chains), `relations` (edge props inlined in the predicate), and `seed-entity states`. Reference logs are recorded with `query_mode="(GRAPH:local+domain:...)"` and flow into the existing References / Detail Information pipeline.
 
