@@ -1421,12 +1421,15 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
 
     # Formatting instructions ride at the tail so they apply to the whole turn
     # without displacing the persona/template voice set above.
-    # Wording lives in `user/common/tool/output_format.py`; a missing plugin
+    # Wording comes from `user/common/tool/output_format.py`; a missing plugin
     # must not take the turn down, so the flag just adds nothing.
-    _format_prompt = (getattr(dmt, "DIAGRAM_INSTRUCTION", "")
-                      if cfg.get("diagram_mode") else "")
-    _format_prompt += (getattr(dmt, "EMPHASIS_INSTRUCTION", "")
-                       if cfg.get("emphasis_mode") else "")
+    _format_instruction = getattr(dmt, "format_instruction", None)
+    _format_prompt = ""
+    if _format_instruction:
+        if cfg.get("diagram_mode"):
+            _format_prompt += _format_instruction("diagram")
+        if cfg.get("emphasis_mode"):
+            _format_prompt += _format_instruction("emphasis")
 
     # Cite-knowledge manifest: pre-build the (rag, id) -> meta lookup of
     # every non-book chunk in this turn. The primary prompt no longer

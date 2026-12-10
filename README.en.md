@@ -2840,7 +2840,7 @@ All non-LLM agent capabilities (history operations, web search, analysis, etc.) 
 
 | File | Contents | Read as |
 |---|---|---|
-| `output_format.py` | The wording `diagram_mode` / `emphasis_mode` add to the main prompt | `dmt.DIAGRAM_INSTRUCTION` / `dmt.EMPHASIS_INSTRUCTION` |
+| `output_format.py` | The wording `diagram_mode` / `emphasis_mode` add to the main prompt, read from the `Diagram` / `Emphasis` entries of `prompt_templates` (falling back to the built-in text when absent) | `dmt.format_instruction("diagram" / "emphasis")` |
 | `cite_knowledge.py` | The Reference Knowledge pipeline (build the manifest, decide which chunks were used, render the section) | `dmt.build_manifest()` / `detect_used_chunks()` / `refresh_chunk_util()` / `build_util_fallback_entries()` / `build_knowledge_section()` |
 
 Neither calls `register_tool()`. `DigiM_Tool.__getattr__` resolves plugin module namespaces, so they are reachable as `dmt.<name>`.

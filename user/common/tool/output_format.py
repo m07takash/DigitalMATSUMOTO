@@ -6,9 +6,15 @@ wording they add to the main prompt is still tool content, so it lives here
 rather than in the executor. `DigiM_Tool.__getattr__` resolves module-level
 names in loaded plugins, so the executor reads them as `dmt.<NAME>`.
 
-Nothing is registered: there is no function to dispatch. Editing the wording
-takes effect on the next Streamlit restart, with no code change elsewhere.
+Nothing is registered: there is no function to dispatch. The wording is read
+from the `prompt_templates` master (`PROMPT_TEMPLATE.Diagram` / `.Emphasis`) so
+it can be edited without a restart; the constants below are the fallback for
+masters that do not carry those keys.
 """
+
+import DigiM_MstStore as dmms
+
+TEMPLATE_NAMES = {"diagram": "Diagram", "emphasis": "Emphasis"}
 
 # Mermaid is fenced so the WebUI renderer can pick the blocks out of the
 # Markdown body.
@@ -33,3 +39,19 @@ EMPHASIS_INSTRUCTION = (
     "・強調は多用しない。1段落あたり1〜2箇所を目安とし、文全体を太字にしない\n"
     "・口調や人格設定は変えない。あくまで書式のみの指示\n"
 )
+
+
+_FALLBACK = {"diagram": DIAGRAM_INSTRUCTION, "emphasis": EMPHASIS_INSTRUCTION}
+
+
+def format_instruction(kind):
+    # A blank or missing template falls back rather than adding nothing: the
+    # user switched the flag on, so silently dropping the instruction would
+    # look like the SKILL is broken.
+    try:
+        text = dmms.load("prompt_templates", {}).get("PROMPT_TEMPLATE", {}).get(TEMPLATE_NAMES[kind], "")
+    except Exception:
+        text = ""
+    if not isinstance(text, str) or not text.strip():
+        return _FALLBACK[kind]
+    return "\n\n" + text.strip("\n") + "\n"
