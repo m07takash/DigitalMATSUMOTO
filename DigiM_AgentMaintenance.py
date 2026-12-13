@@ -406,6 +406,9 @@ def validate(file: str, data) -> Tuple[List[str], List[str]]:
     if isinstance(ch, str) and ch.strip().lower().endswith((".txt", ".md")):
         if not os.path.isfile(os.path.join(_setting("CHARACTER_FOLDER", "user/common/agent/character/"), ch.strip())):
             warns.append(f"PERSONALITY.CHARACTER: {ch.strip()!r} is not in the character folder")
+    icon = pers.get("ICON")
+    if icon and not dma._icon_source(icon):
+        warns.append(f"PERSONALITY.ICON: {icon!r} is not an image under the app root or the character folder")
 
     if "DEFAULT" not in data["HABIT"]:
         errors.append("HABIT.DEFAULT is required")

@@ -1238,6 +1238,30 @@ def _run_knowledge_utility_turn(session, target, ak_mode, dim_mode, exec_info):
     session.set_analytics_history(_seq, _sub, _analytics)
 
 
+def _chat_avatar(setting):
+    """Avatar for an answer bubble from the answering agent's / persona's
+    PERSONALITY.ICON, or None for Streamlit's default. Resolved once per
+    (agent, persona) per browser session: the history loop runs every rerun."""
+    key = (setting.get("agent_file") or "", setting.get("persona_id") or "")
+    cache = st.session_state.setdefault("_chat_avatar_cache", {})
+    # Keyed on the agent JSON's mtime as well, so an ICON added to the agent
+    # shows on the next rerun instead of after a browser reload. A stat is cheap
+    # enough for the history loop; persona columns still need a reload.
+    try:
+        stamp = os.path.getmtime(os.path.join(dma.agent_folder_path, dma.resolve_agent_file(key[0])))
+    except (OSError, TypeError):
+        stamp = None
+    hit = cache.get(key)
+    if hit is None or hit[0] != stamp:
+        try:
+            icon = dma.agent_icon(*key) or None
+        except Exception as e:
+            _logging.getLogger(__name__).warning(f"chat avatar lookup failed for {key}: {e}")
+            icon = None
+        cache[key] = hit = (stamp, icon)
+    return hit[1]
+
+
 def _append_skill_text(entry):
     """Text shown below the answer: its reference sections, then MERGE=APPEND
     skills. The rule itself lives in DigiM_Tool so the API renders it identically."""
@@ -11950,7 +11974,7 @@ def main():
                         for uploaded_content in v2["prompt"]["query"]["contents"]:
                             download_data.append({"role": v2["prompt"]["role"], "image": st.session_state.session.session_folder_path +"contents/"+ uploaded_content["file_name"]})
                             show_uploaded_files_memory(seq_key, st.session_state.session.session_folder_path +"contents/", uploaded_content["file_name"], uploaded_content["file_type"])
-                    with st.chat_message("ai"):
+                    with st.chat_message("ai", avatar=_chat_avatar(v2.get("setting") or {})):
                         _append_text = _append_skill_text(v2)
                         content_text = (f"**{v2['setting']['name']}{_a_ts}:**\n\n"
                                         + v2["response"]["text"] + _append_text)

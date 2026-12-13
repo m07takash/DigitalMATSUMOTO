@@ -82,6 +82,116 @@ def resolve_agent_file(agent_file):
     return AGENT_FILE_ALIASES.get(agent_file, agent_file)
 
 
+ICON_PX = 128
+_ICON_SRC_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
+
+def _icon_source(icon):
+    """`PERSONALITY.ICON` is a path from the app root or from the character
+    folder (the same base CHARACTER files use)."""
+    if not isinstance(icon, str) or not icon.strip().lower().endswith(_ICON_SRC_EXT):
+        return ""
+    icon = icon.strip()
+    for cand in (icon, str(Path(character_folder_path) / icon)):
+        if os.path.isfile(cand):
+            return cand
+    return ""
+
+
+def _icon_fetch(ref):
+    """Local file for an icon reference: a path (see _icon_source) or an
+    http(s) URL such as a Notion file column. A URL is downloaded once and kept
+    under TEMP_FOLDER/icons/src, keyed by the URL without its query: Notion
+    signs a new query on every read, while the path stays the same file."""
+    if not isinstance(ref, str) or not ref.strip():
+        return ""
+    ref = ref.strip()
+    if not ref.lower().startswith(("http://", "https://")):
+        return _icon_source(ref)
+    import hashlib
+    from urllib.parse import urlsplit
+    parts = urlsplit(ref)
+    stable = parts._replace(query="", fragment="").geturl()
+    ext = os.path.splitext(parts.path)[1].lower()
+    if ext not in _ICON_SRC_EXT:
+        ext = ".img"
+    out_dir = Path(system_setting_dict.get("TEMP_FOLDER", "user/common/temp/")) / "icons" / "src"
+    out = out_dir / f"{hashlib.md5(stable.encode()).hexdigest()[:16]}{ext}"
+    if not out.is_file():
+        import requests
+        r = requests.get(ref, timeout=20)
+        r.raise_for_status()
+        if len(r.content) > 30 * 1024 * 1024:
+            raise ValueError(f"icon source too large: {len(r.content)} bytes")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(out.suffix + ".tmp")
+        tmp.write_bytes(r.content)
+        os.replace(tmp, out)
+    return str(out)
+
+
+def icon_thumbnail(src):
+    """A square ICON_PX PNG of `src` under TEMP_FOLDER/icons, made once per
+    source version. Avatars are drawn at about 32px, and the source images are
+    often multi-megabyte portraits that Streamlit would re-send every rerun."""
+    import hashlib
+    from PIL import Image
+    st_ = os.stat(src)
+    key = hashlib.md5(f"{os.path.abspath(src)}|{st_.st_mtime_ns}|{st_.st_size}|{ICON_PX}".encode()).hexdigest()[:16]
+    out_dir = Path(system_setting_dict.get("TEMP_FOLDER", "user/common/temp/")) / "icons"
+    out = out_dir / f"{key}.png"
+    if not out.is_file():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with Image.open(src) as im:
+            im = im.convert("RGB")
+            w, h = im.size
+            side = min(w, h)
+            # Portraits keep the face near the top, so a non-square source is
+            # cropped from the top rather than the middle.
+            box = ((w - side) // 2, 0 if h > w else (h - side) // 2)
+            im = im.crop((box[0], box[1], box[0] + side, box[1] + side))
+            im = im.resize((ICON_PX, ICON_PX), Image.LANCZOS)
+            tmp = out.with_suffix(".tmp")
+            im.save(tmp, format="PNG", optimize=True)
+            os.replace(tmp, out)
+    return str(out)
+
+
+def agent_icon(agent_file, persona_id=""):
+    """Thumbnail path for the WebUI avatar of an answer, or "" when nothing is
+    set. Looked up in order: the persona's character_icon, its
+    character_image, then PERSONALITY.ICON (a persona's personality replaces
+    the agent's, as in _apply_persona)."""
+    agent_file = resolve_agent_file(agent_file)
+    if not agent_file:
+        return ""
+    refs, personality = [], None
+    if persona_id:
+        import DigiM_AgentPersona as dap
+        for p in dap.load_personas(template_agent=agent_file):
+            if p.get("persona_id") == persona_id:
+                refs += [p.get("character_icon"), p.get("character_image")]
+                personality = p.get("personality") or None
+                break
+    if personality is None:
+        data = dmu.read_json_file(agent_file, agent_folder_path) or {}
+        personality = data.get("PERSONALITY") or {}
+    refs.append((personality or {}).get("ICON"))
+    for ref in refs:
+        if not ref:
+            continue
+        try:
+            src = _icon_fetch(ref)
+        except Exception as e:
+            import logging
+            # Without this an unreachable file would look like "no icon set".
+            logging.getLogger(__name__).warning(f"icon {str(ref)[:80]!r} for {agent_file}/{persona_id}: {e}")
+            continue
+        if src:
+            return icon_thumbnail(src)
+    return ""
+
+
 class SupportAgentRef(str):
     """A support-agent filename that also carries an inheritance overlay
     taken from the parent (main) agent.

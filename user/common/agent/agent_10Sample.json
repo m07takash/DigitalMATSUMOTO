@@ -58,7 +58,8 @@
         },
         "LANGUAGE": "Japanese",
         "SPEAKING_STYLE": "Polite",
-        "CHARACTER": "Sample_Eight.txt"
+        "CHARACTER": "Sample_Eight.txt",
+        "ICON": "Sample_Eight_icon.png"
     },
     "ENGINE": {
         "LLM": {

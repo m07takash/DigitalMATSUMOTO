@@ -2608,15 +2608,18 @@ Chosen with **Persona mode** under "Personas:" in the sidebar (default: the agen
 | `define_code` | JSON | Free schema |
 | `character_text` | str | Direct description |
 | `character_file` | str | File name under `character/` |
+| `character_icon` | str | Image for the answer avatar in the WebUI. A path from the app root or `character/`, or a URL (a files property in Notion) |
+| `character_image` | str | Portrait of the persona (same forms). Used for the avatar, cropped square from the top, when `character_icon` is empty |
 | `active` | `Y`/`N` | Logical deletion |
 
 **Notion schema** (one page per persona):
-- Property names are the Excel column names (case-insensitive). Text, title, select, multi-select, checkbox, number, date, URL, ID and formula properties can be read
+- Property names are the Excel column names (case-insensitive). Text, title, select, multi-select, checkbox, number, date, URL, ID, formula and files properties can be read
 - Without a `name` property, the title property (e.g. "Name") is used as `name`
 - An empty `org` is built from `company` / `dept` (no need to type JSON into a cell)
 - `habits` / `knowledge` can be multi-select, or text with `ALL` or comma-separated names
 - With `active` as a checkbox, unchecked pages are excluded (without the property, every page is used)
 - `personality` / `define_code` take JSON, as in Excel
+- `character_icon` / `character_image` can be files properties with the image uploaded (the first file is used). The avatar is shown as a 128px square on answer bubbles, and the thumbnail is made once under `TEMP_FOLDER/icons/`. With neither set, `ICON` in `personality` (the same key as the agent's `PERSONALITY.ICON`) is used, and without that the default avatar
 - **The page body becomes the character profile** (when `character_text` and `character_file` are empty). Headings and lists are passed as Markdown-like text
 - The DB is read at most once per `PERSONA_NOTION_CACHE_SEC` in `setting.yaml` (default 60 seconds), and a page body is re-read only when the page was edited. When Notion cannot be reached, the last successful read is used
 - Share the DB with your Notion integration (the same `NOTION_TOKEN` as the Notion RAG ingestion)

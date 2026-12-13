@@ -15,7 +15,8 @@ Excel schema (sheet name: personas, one row per persona):
   company / dept / name / act / purpose /
   personality(JSON) / habits(CSV or "ALL") /
   knowledge(CSV or "ALL") / define_code(JSON) /
-  character_text / character_file / active(Y|N)
+  character_text / character_file / active(Y|N) /
+  character_image / character_icon (path or URL; a files property in Notion)
 
 ORG matching:
   Matches when the persona-side ORG (dict) contains every key of the agent-side
@@ -44,6 +45,7 @@ _PERSONA_COLUMNS = [
     "company", "dept", "name", "act", "purpose",
     "personality", "habits", "knowledge", "define_code",
     "character_text", "character_file", "active",
+    "character_image", "character_icon",
 ]
 _JSON_COLUMNS = {"org", "personality", "define_code"}
 _LIST_COLUMNS = {"habits", "knowledge"}
@@ -331,6 +333,14 @@ def _notion_prop_text(prop):
         return (val or {}).get("start", "") if val else ""
     if ptype in ("url", "email", "phone_number"):
         return val or ""
+    if ptype == "files":
+        # The first file only. Uploaded files come back as signed URLs that
+        # expire in about an hour, so whoever uses one downloads it right away.
+        for f in (val or []):
+            url = ((f or {}).get(f.get("type")) or {}).get("url")
+            if url:
+                return url
+        return ""
     if ptype == "unique_id":
         if not val:
             return ""
