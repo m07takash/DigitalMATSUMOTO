@@ -763,12 +763,16 @@ def generate_response_T_claude(query, system_prompt, model, memories=[], image_p
             for response in stream.text_stream:
                 yield str(prompt), response, stream
     else:
-        completion = claude_client.messages.create(
+        # The SDK refuses a non-streaming call whose max_tokens could take over
+        # ten minutes (Opus / Sonnet at 128k / 64k), so it is streamed and only
+        # the final message is used.
+        with claude_client.messages.stream(
             model = model["MODEL"],
             **model["PARAMETER"],
             system = system_prompt,
             messages = prompt
-            )
+            ) as stream:
+            completion = stream.get_final_message()
         # A thinking-capable model puts a ThinkingBlock first, so content[0]
         # is not necessarily the answer; join the text blocks instead.
         response = "".join(

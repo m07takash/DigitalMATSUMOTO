@@ -768,8 +768,8 @@ class DigiM_Agent:
         return system_prompt
 
     # Build the contents context
-    def set_contents_context(self, seq, sub_seq, contents):
-        context, records, image_files = dmc.create_contents_context(self.agent, contents, seq, sub_seq)
+    def set_contents_context(self, seq, sub_seq, contents, cache=None):
+        context, records, image_files = dmc.create_contents_context(self.agent, contents, seq, sub_seq, cache)
         return context, records, image_files
 
     # Fetch the prompt template

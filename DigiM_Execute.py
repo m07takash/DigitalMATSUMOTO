@@ -908,6 +908,22 @@ def _run_personas(personas, execution, run, count_tokens, query=""):
             yield rec
 
 
+def _consume_uploads(paths):
+    """Remove the uploads a multi-persona step copied instead of moving, as the
+    move of a single answer would have (TEMP_MOVE_FLG=Y). Only files under
+    TEMP_FOLDER: an earlier step's output in the session folder must stay."""
+    if dms.temp_move_flg != "Y":
+        return
+    root = os.path.realpath(temp_folder_path)
+    for p in paths or []:
+        rp = os.path.realpath(str(p))
+        if rp.startswith(root + os.sep) and os.path.isfile(rp):
+            try:
+                os.remove(rp)
+            except OSError:
+                pass
+
+
 def _usable(records):
     return [r for r in records or [] if r.get("text") and not str(r["text"]).startswith("[ERROR]")]
 
@@ -1121,7 +1137,8 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
     image_files = {}
     if contents:
         timestamp_log += "[03.Content-context loading start]" + str(datetime.now()) + "<br>"
-        contents_context, contents_records, image_files = agent.set_contents_context(seq, sub_seq, contents)
+        contents_context, contents_records, image_files = agent.set_contents_context(
+            seq, sub_seq, contents, cache=execution.get("_CONTENTS_CACHE"))
 
     user_query = user_input + contents_context
     digest_text = ""
@@ -1513,7 +1530,8 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
     if cfg["contents_save"]:
         timestamp_log += "[16.Content save start]" + str(datetime.now()) + "<br>"
         for rec in contents_records:
-            session.save_contents_file(rec["from"], rec["to"]["file_name"])
+            session.save_contents_file(rec["from"], rec["to"]["file_name"],
+                                       keep_source=bool(execution.get("_KEEP_CONTENTS")))
             contents_record_to.append(rec["to"])
 
     # B-5: Bulk-save logs
@@ -2148,6 +2166,12 @@ def update_session_summary(template: str, prev_summary: str,
 
 # Run via a practice
 def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name, in_agent_file, user_query, in_contents=[], in_situation={}, in_overwrite_items={}, in_add_knowledge=[], in_execution={}, in_persona=None, in_rag_query_text="", in_personas=None, in_org=None):
+    # Attachments are converted once per turn, like the web search
+    # (_WEB_SEARCH_CACHE). A fresh dict for an empty one keeps the shared
+    # default argument from carrying the cache into the next call.
+    in_execution = in_execution or {}
+    if in_contents and "_CONTENTS_CACHE" not in in_execution:
+        in_execution["_CONTENTS_CACHE"] = dmc.ContentsCache()
 
     # Fill user_info.NAME once so the speaker name persists in SETTING (reflected in subsequent history).
     # Look up the master only once per request. Keep a copy so we don't mutate the caller's dict.
@@ -2658,6 +2682,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                     "_PERSONA_TURN":     in_execution.get("_PERSONA_TURN"),
                     "_TURN_OTHERS":      in_execution.get("_TURN_OTHERS"),
                     "_DISCUSSION":       in_execution.get("_DISCUSSION"),
+                    "_KEEP_CONTENTS":    in_execution.get("_KEEP_CONTENTS"),
+                    "_CONTENTS_CACHE":   in_execution.get("_CONTENTS_CACHE"),
                     "_SUB_SEQ_START":    in_execution.get("_SUB_SEQ_START"),
                     "_SESSION_BASE_PATH": in_execution.get("_SESSION_BASE_PATH", ""),
                     # AgentSearch shared recursion counter — pass-through so nested
@@ -2689,7 +2715,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                         local_sub_seq = sub_seq + p_idx
                         local_resp = ""
                         _p_exec = dict(execution, _PERSONA_TURN=True, _TURN_OTHERS=others or None,
-                                       _DISCUSSION=discussion)
+                                       _DISCUSSION=discussion, _KEEP_CONTENTS=True)
                         try:
                             for _r_svc, _r_usr, _chunk, _exp, _oref in DigiMatsuExecute(
                                     service_info, user_info, session_id, session_name, agent_file, model_type,
@@ -2746,6 +2772,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
 
                     # Advance sub_seq by the number of answers (a discussion has more than one per persona)
                     sub_seq += len(_persona_responses) - 1   # The loop tail adds +1
+                    _consume_uploads(import_contents)
 
                 else:
                     # ---- Existing path: single-persona execution (or in_persona) ----
@@ -3098,6 +3125,11 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
                                    in_add_knowledge=[], in_execution={}, in_personas=None,
                                    in_rag_query_text="", in_org=None):
     in_personas = list(in_personas or [])
+    # Made here so the parallel personas, each running a Practice of its own,
+    # share one cache for the attachments.
+    in_execution = in_execution or {}
+    if in_contents and "_CONTENTS_CACHE" not in in_execution:
+        in_execution["_CONTENTS_CACHE"] = dmc.ContentsCache()
 
     # 0/1 persona: forward to the existing path (fully matches legacy behavior)
     if len(in_personas) <= 1:
@@ -3178,6 +3210,7 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
         e["SAVE_DIGEST"] = False         # multi-persona skips digest generation
         e["_NO_UNLOCK"] = True            # each persona's Practice does not UNLOCK (this wrapper does it once at the end)
         e["_PERSONA_TURN"] = True
+        e["_KEEP_CONTENTS"] = True
         return e
 
     _p_mode = personas_mode(in_execution)
@@ -3264,6 +3297,7 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
         except Exception as e:
             yield service_info, user_info, f"[STATUS]MEMORY_FLG update failed: {e}", {}
     finally:
+        _consume_uploads(in_contents)
         session.save_status("UNLOCKED")
 
     if errors:

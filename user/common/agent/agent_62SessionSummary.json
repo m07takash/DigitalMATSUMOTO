@@ -25,55 +25,10 @@
                 },
                 "ACTIVE": true
             },
-            "GPT-5.6-Luna": {
-                "NAME": "GPT-5.6-Luna",
-                "FUNC_NAME": "generate_response_T_gpt",
-                "MODEL": "gpt-5.6-luna",
-                "PARAMETER": {},
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 8000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
-            },
-            "GPT-5.4-mini": {
-                "NAME": "GPT-5.4-mini",
-                "FUNC_NAME": "generate_response_T_gpt",
-                "MODEL": "gpt-5.4-mini",
-                "PARAMETER": {},
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 8000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
-            },
-            "GPT-5.4-nano": {
-                "NAME": "GPT-5.4-nano",
-                "FUNC_NAME": "generate_response_T_gpt",
-                "MODEL": "gpt-5.4-nano",
-                "PARAMETER": {},
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 8000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
-            },
-            "Gemini-3.5-Flash": {
-                "NAME": "Gemini-3.5-Flash",
+            "Gemini-4-neon": {
+                "NAME": "Gemini-4-neon",
                 "FUNC_NAME": "generate_response_T_gemini",
-                "MODEL": "gemini-3.5-flash",
+                "MODEL": "gemini-4-neon",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -85,10 +40,10 @@
                 },
                 "ACTIVE": true
             },
-            "Gemini-3.5-Flash-Lite": {
-                "NAME": "Gemini-3.5-Flash-Lite",
+            "Gemini-4-hydrogen": {
+                "NAME": "Gemini-4-Hydrogen",
                 "FUNC_NAME": "generate_response_T_gemini",
-                "MODEL": "gemini-3.5-flash-lite",
+                "MODEL": "gemini-4-hydrogen",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -100,29 +55,12 @@
                 },
                 "ACTIVE": true
             },
-            "Claude-Haiku-4.5": {
-                "NAME": "Claude-Haiku-4.5",
+            "Claude-Haiku-5.5": {
+                "NAME": "Claude-Haiku-5.5",
                 "FUNC_NAME": "generate_response_T_claude",
-                "MODEL": "claude-haiku-4-5",
+                "MODEL": "claude-haiku-5-5",
                 "PARAMETER": {
                     "max_tokens": 20000
-                },
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 8000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
-            },
-            "GPT-Azure": {
-                "NAME": "GPT-Azure",
-                "FUNC_NAME": "generate_response_T_azure_openai",
-                "MODEL": "gpt-5-nano",
-                "PARAMETER": {
-                    "max_completion_tokens": 20000
                 },
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {

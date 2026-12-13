@@ -8,11 +8,11 @@
     },
     "ENGINE": {
         "LLM": {
-            "DEFAULT": "GPT-6.1-Sol",
-            "GPT-6.1-Sol": {
-                "NAME": "GPT-6.1-Sol",
+            "DEFAULT": "GPT-6.2-Sol",
+            "GPT-6.2-Sol": {
+                "NAME": "GPT-6.2-Sol",
                 "FUNC_NAME": "generate_response_T_gpt",
-                "MODEL": "gpt-6.1-sol",
+                "MODEL": "gpt-6.2-sol",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -24,10 +24,10 @@
                 },
                 "ACTIVE": true
             },
-            "GPT-5.6-Terra": {
-                "NAME": "GPT-5.6-Terra",
+            "GPT-6.1-Terra": {
+                "NAME": "GPT-6.1-Terra",
                 "FUNC_NAME": "generate_response_T_gpt",
-                "MODEL": "gpt-5.6-terra",
+                "MODEL": "gpt-6.1-terra",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -37,13 +37,12 @@
                     "similarity_logic": "cosine",
                     "digest": "Y"
                 },
-                "ACTIVE": false
+                "ACTIVE": true
             },
-
-            "Gemini-4-Argon": {
-                "NAME": "Gemini-4-Argon",
+            "Gemini-4-Carbon": {
+                "NAME": "Gemini-4-Carbon",
                 "FUNC_NAME": "generate_response_T_gemini",
-                "MODEL": "gemini-4-argon",
+                "MODEL": "gemini-4-carbon",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -55,10 +54,10 @@
                 },
                 "ACTIVE": true
             },
-            "Gemini-3.8-Flash": {
-                "NAME": "Gemini-3.8-Flash",
+            "Gemini-4-neon": {
+                "NAME": "Gemini-4-neon",
                 "FUNC_NAME": "generate_response_T_gemini",
-                "MODEL": "gemini-3.8-flash",
+                "MODEL": "gemini-4-neon",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -108,7 +107,9 @@
                 "NAME": "Grok-4.7",
                 "FUNC_NAME": "generate_response_T_grok",
                 "MODEL": "grok-4.7",
-                "PARAMETER": {},
+                "PARAMETER": {
+                    "reasoning_effort": "medium"
+                },
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
                     "limit": 8000,
@@ -134,10 +135,10 @@
                 },
                 "ACTIVE": true
             },
-            "Gemini-3.5-Flash-Lite": {
-                "NAME": "Gemini-3.5-Flash-Lite",
+            "Gemini-4-hydrogen": {
+                "NAME": "Gemini-4-Hydrogen",
                 "FUNC_NAME": "generate_response_T_gemini",
-                "MODEL": "gemini-3.5-flash-lite",
+                "MODEL": "gemini-4-hydrogen",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -165,49 +166,14 @@
                     "digest": "Y"
                 },
                 "ACTIVE": true
-            },
-            "GPT-Azure": {
-                "NAME": "GPT-Azure",
-                "FUNC_NAME": "generate_response_T_azure_openai",
-                "MODEL": "gpt-5.4",
-                "PARAMETER": {
-                    "max_completion_tokens": 20000
-                },
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 10000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
-            },
-            "GPT-Bedrock": {
-                "NAME": "GPT-Bedrock",
-                "FUNC_NAME": "generate_response_T_bedrock_openai",
-                "MODEL": "us.openai.gpt-5.6-sol",
-                "PARAMETER": {
-                    "endpoint": "runtime",
-                    "max_output_tokens": 20000
-                },
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 10000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
             }
         },
         "IMAGEGEN": {
-            "DEFAULT": "GPT-Image",
-            "GPT-Image": {
-                "NAME": "GPT-Image-1",
+            "DEFAULT": "GPT-Image-2.6",
+            "GPT-Image-2.6": {
+                "NAME": "GPT-Image-2.6",
                 "FUNC_NAME": "generate_image_dalle",
-                "MODEL": "gpt-image-1",
+                "MODEL": "gpt-image-2.6-sunburst",
                 "PARAMETER": {
                     "size": "1024x1024",
                     "quality": "high"
@@ -222,13 +188,12 @@
                 },
                 "ACTIVE": true
             },
-            "GPT-Image-Azure": {
-                "NAME": "GPT-Image-Azure",
-                "FUNC_NAME": "generate_image_azure_dalle",
-                "MODEL": "gpt-image-1",
+            "nano-banana-3": {
+                "NAME": "nano-banana-3",
+                "FUNC_NAME": "generate_image_gemini",
+                "MODEL": "gemini-nano-banana-3",
                 "PARAMETER": {
-                    "size": "1024x1024",
-                    "quality": "high"
+                    "aspect_ratio": "1:1"
                 },
                 "TOKENIZER": "",
                 "MEMORY": {

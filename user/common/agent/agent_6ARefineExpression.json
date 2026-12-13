@@ -27,10 +27,10 @@
                 },
                 "ACTIVE": true
             },
-            "GPT-6.1-Sol": {
-                "NAME": "GPT-6.1-Sol",
+            "GPT-6.2-Sol": {
+                "NAME": "GPT-6.2-Sol",
                 "FUNC_NAME": "generate_response_T_gpt",
-                "MODEL": "gpt-6.1-sol",
+                "MODEL": "gpt-6.2-sol",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -57,10 +57,10 @@
                 },
                 "ACTIVE": true
             },
-            "Gemini-4-Argon": {
-                "NAME": "Gemini-4-Argon",
+            "Gemini-4-Carbon": {
+                "NAME": "Gemini-4-Carbon",
                 "FUNC_NAME": "generate_response_T_gemini",
-                "MODEL": "gemini-4-argon",
+                "MODEL": "gemini-4-carbon",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {

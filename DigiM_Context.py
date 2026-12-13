@@ -68,14 +68,35 @@ def get_chroma_client():
     return _chroma_client
 
 # Build context from attached content
-def create_contents_context(agent_data, contents, seq=0, sub_seq=0):
+class ContentsCache:
+    """Attachments converted once per turn. Every answer of a turn (each
+    persona, each chain step) reads the same files, and describing an image or
+    transcribing audio again for each one was a model call per answer."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items = {}
+        self._key_locks = {}
+
+    def get(self, key, convert):
+        with self._lock:
+            key_lock = self._key_locks.setdefault(key, threading.Lock())
+        # Per file: personas running in parallel wait for the first conversion
+        # instead of each starting their own.
+        with key_lock:
+            if key not in self._items:
+                self._items[key] = convert()
+            return self._items[key]
+
+
+def create_contents_context(agent_data, contents, seq=0, sub_seq=0, cache=None):
     contents_context = ""
     contents_records = []
     image_files = []
     file_seq = 0
 
     for content in contents:
-        content_context, content_record, image_file = get_text_content(agent_data, content, seq, sub_seq, file_seq)
+        content_context, content_record, image_file = get_text_content(agent_data, content, seq, sub_seq, file_seq, cache)
         contents_context += content_context
         contents_records.append(content_record)
         if image_file:
@@ -87,11 +108,47 @@ def create_contents_context(agent_data, contents, seq=0, sub_seq=0):
 
     return contents_context, contents_records, image_files
 
-# Extract content text from an uploaded file
-def get_text_content(agent_data, content, seq, sub_seq, file_seq):
-    content_context = ""
-    image_file = ""
 
+# The text a file becomes, and the images it carries: (body or None, image_file, file_type)
+def _content_body(agent_data, content, file_ext, file_type):
+    body, image_file = None, ""
+    if file_ext in [".docx"]:
+        body, extracted_images = dmu.read_docx_file(content, temp_folder_path)
+        if extracted_images:
+            image_file = extracted_images
+    elif file_ext in [".xlsx"]:
+        body = dmu.read_xlsx_file(content)
+    elif file_ext in [".pptx"]:
+        body, extracted_images = dmu.read_pptx_file(content, temp_folder_path)
+        if extracted_images:
+            image_file = extracted_images
+    elif file_ext in [".html", ".htm"]:
+        body = dmu.read_html_file(content)
+    elif dmu.is_code_file(content):
+        body = dmu.read_code_file(content)
+        # The history preview picks its widget from this type, and the guessed
+        # one is often missing or wrong (.rs comes back as XML).
+        file_type = "text/plain"
+    elif file_ext in [".pdf"] or (file_type and "pdf" in file_type):
+        pdf_text, extracted_images = dmu.read_pdf_with_images(content, temp_folder_path)
+        body = json.dumps(pdf_text, ensure_ascii=False)
+        if extracted_images:
+            image_file = extracted_images
+    elif file_type and "text" in file_type:
+        body = dmu.read_text_file(content)
+    elif file_type and "json" in file_type:
+        body = json.dumps(dmu.read_json_file(content), ensure_ascii=False)
+    elif file_type and "image" in file_type:
+        art_critics_agent_file = agent_data["SUPPORT_AGENT"]["ART_CRITICS"]
+        _, _, body, model_name, prompt_tokens, response_tokens = dmt.art_critics({}, {}, image_paths=[content], agent_file=art_critics_agent_file)
+        image_file = content
+    elif file_type and "audio" in file_type:
+        body = dmu.mp3_to_text(content)
+    return body, image_file, file_type
+
+
+# Extract content text from an uploaded file
+def get_text_content(agent_data, content, seq, sub_seq, file_seq, cache=None):
     # Set up content-related info
     if os.path.basename(content).startswith("[IN]") or os.path.basename(content).startswith("[OUT]"):
         file_name = os.path.basename(content)
@@ -100,50 +157,21 @@ def get_text_content(agent_data, content, seq, sub_seq, file_seq):
     file_size = os.path.getsize(content)
     file_type, encoding = mimetypes.guess_type(content)
 
-    # Configure the support agent
-    support_agent = agent_data["SUPPORT_AGENT"]
-
     # Read the file extension
     file_ext = os.path.splitext(content)[1].lower()
-    _header = f"<br>---------<br>File name: {file_name}<br><br>"
 
-    # Build context per file type
-    if file_ext in [".docx"]:
-        text, extracted_images = dmu.read_docx_file(content, temp_folder_path)
-        content_context = _header + text
-        if extracted_images:
-            image_file = extracted_images
-    elif file_ext in [".xlsx"]:
-        text = dmu.read_xlsx_file(content)
-        content_context = _header + text
-    elif file_ext in [".pptx"]:
-        text, extracted_images = dmu.read_pptx_file(content, temp_folder_path)
-        content_context = _header + text
-        if extracted_images:
-            image_file = extracted_images
-    elif file_ext in [".html", ".htm"]:
-        content_context = _header + dmu.read_html_file(content)
-    elif dmu.is_code_file(content):
-        content_context = _header + dmu.read_code_file(content)
-        # The history preview picks its widget from this type, and the guessed
-        # one is often missing or wrong (.rs comes back as XML).
-        file_type = "text/plain"
-    elif file_ext in [".pdf"] or (file_type and "pdf" in file_type):
-        pdf_text, extracted_images = dmu.read_pdf_with_images(content, temp_folder_path)
-        content_context = _header + json.dumps(pdf_text, ensure_ascii=False)
-        if extracted_images:
-            image_file = extracted_images
-    elif file_type and "text" in file_type:
-        content_context = _header + dmu.read_text_file(content)
-    elif file_type and "json" in file_type:
-        content_context = _header + json.dumps(dmu.read_json_file(content), ensure_ascii=False)
-    elif file_type and "image" in file_type:
-        art_critics_agent_file = support_agent["ART_CRITICS"]
-        _, _, response, model_name, prompt_tokens, response_tokens = dmt.art_critics({}, {}, image_paths=[content], agent_file=art_critics_agent_file)
-        content_context = _header + response
-        image_file = content
-    elif file_type and "audio" in file_type:
-        content_context = _header + dmu.mp3_to_text(content)
+    if cache is None:
+        body, image_file, file_type = _content_body(agent_data, content, file_ext, file_type)
+    else:
+        # The same file read again in the turn; an image is described by the
+        # agent's ART_CRITICS, so that is part of what makes it the same.
+        key = (os.path.realpath(content), file_size, os.path.getmtime(content),
+               str((agent_data.get("SUPPORT_AGENT") or {}).get("ART_CRITICS") or ""))
+        body, image_file, file_type = cache.get(
+            key, lambda: _content_body(agent_data, content, file_ext, file_type))
+
+    # The header names this answer's own copy of the file, so it is not cached.
+    content_context = "" if body is None else f"<br>---------<br>File name: {file_name}<br><br>" + body
 
     # Record the content
     content_records = {"from": content, "to":{"file_name": file_name, "file_type": file_type, "file_size": file_size, "context": content_context}}

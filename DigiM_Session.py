@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import shutil
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -1839,11 +1840,16 @@ class DigiMSession:
         return chat_detail_info
 
     # Save the content file
-    def save_contents_file(self, from_file_path, content_file_name):
+    def save_contents_file(self, from_file_path, content_file_name, keep_source=False):
         to_folder_path = self.session_contents_folder_path
         to_file_path = str(Path(to_folder_path) / content_file_name)
         # Create the content folder if missing
         if not os.path.exists(to_folder_path):
             os.makedirs(to_folder_path, exist_ok=True)
         if temp_move_flg == "Y":
-            dmu.copy_file(from_file_path, to_file_path)
+            # keep_source: other answers of the same turn still read the upload
+            # (multi-persona); the turn removes it once they are all done.
+            if keep_source:
+                shutil.copy2(from_file_path, to_file_path)
+            else:
+                dmu.copy_file(from_file_path, to_file_path)
