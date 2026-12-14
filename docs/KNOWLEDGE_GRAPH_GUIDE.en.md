@@ -363,3 +363,322 @@ for ei, hop, kind in r["selected"]:
 - **Mostly loosely related edges** → the seed itself is a hub (4.3)
 
 Running this check every time you rewrite the graph column catches "I wrote it but it never comes back" early.
+
+---
+
+## Appendix 1. Examples
+
+Twelve common patterns, plus the one-line form for pasting into Notion at the end, taken from the source data of the bundled sample **駒木乃英人** (the CSVs such as `Sample02_Experience`, and `agent_10Sample.json`). They show how the rules in the chapters above (node or property, the three layers, consistent predicates and keys) apply to real rows.
+
+- The JSON is pretty-printed for reading. When pasting into Notion, put it on one line as in "One line for pasting into Notion" at the end
+- **Reached by this question** is the result of the search in section 9 on a graph holding all twelve examples (both on its own and added to the sample `Sample01_Relations`), with the same search policy as `agent_10Sample` (`HOPS: 2` / `EDGE_LIMIT: 30` / `FANOUT_LIMIT: 5` / `PROPS_LIMIT: 5`)
+- Every fact written here is in the sample's source data. The data is Japanese, so names and values stay in Japanese
+
+| Example | Pattern | Use it for |
+|---|---|---|
+| A-1 | Profile (a row of mostly properties) | Basic facts about the person, such as birthday and height |
+| A-2 | Family and relationships (keep one direction) | Relationships with family and acquaintances |
+| A-3 | Career and affiliation (period and role in props) | Employers and affiliations, with the period |
+| A-4 | Events (make the event a node and gather everyone on it) | Events involving a date, a place and several people |
+| A-5 | Works and articles (connect to the outlet and the theme) | Articles, works and other output |
+| A-6 | Likes and ratings (three layers, rating as a props value) | Likes and dislikes, what was kept up or given up |
+| A-7 | Ways of working (leave the opinion text to Vector) | Ways of thinking, ways of working, policies |
+| A-8 | Places (add facts that are certainly true) | Place names and sites |
+| A-9 | Information that changes over time (the newer row wins) | Information that changes later, such as a title or a status |
+| A-10 | What he turned down or gave up (write what happened) | What was turned down, given up or not done |
+| A-11 | Rows about someone else (a shop or an organisation) | About something other than the protagonist (the family bar, an organisation covered) |
+| A-12 | Aliases and spelling variants (resolve them in dictionary.json) | Short names, nicknames, pen names |
+| A-13 | One line for pasting into Notion | Every example, when it is pasted |
+
+### A-1. Profile (a row of mostly properties)
+
+> **Source**: agent_10Sample's PERSONALITY, and "Born" in Sample02_Experience: born in the old downtown of Tokyo.
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "生まれる", "object": "東京", "object_type": "場所", "props": {"時期": "1986年5月12日"}}
+  ],
+  "node_props": [
+    {"entity": "駒木乃英人", "key": "生年月日", "value": "1986年5月12日"},
+    {"entity": "駒木乃英人", "key": "身長", "value": "176cm"},
+    {"entity": "駒木乃英人", "key": "血液型", "value": "O型"}
+  ]
+}
+```
+
+- "Tokyo" connects to other rows, so it is an edge; numbers and short descriptions go into `node_props`
+- Use the same property key in every row (do not mix `生年月日` "date of birth" and `誕生日` "birthday"). Note its meaning in `prop_schema` in `dictionary.json`
+- A seed node's `node_props` reach the prompt only up to `PROPS_LIMIT` (5 in the sample), **in the order they were first written**. Keep the protagonist's properties to about five, most-asked first, or raise the agent's `PROPS_LIMIT`
+- A row is accepted with a single triple, or with `node_props` only, as long as one of them has an item
+
+**Reached by this question**: 「駒木乃さんの身長は？」 → seed 駒木乃英人 → "身長" (height) reaches the prompt as one of his properties
+
+### A-2. Family and relationships (keep one direction)
+
+> **Source**: "Grandparents on my mother's side" in Sample02_Experience: grandfather Genzo Sano and grandmother Ayako came back from Harbin after the war; she had been a young actress in Manchurian films, stage name Ayako Hanabusa. / "Learning where my name came from": the 英 of his name was taken from her stage name.
+
+```json
+{
+  "triples": [
+    {"subject": "佐野源蔵", "subject_type": "人物", "relation": "祖父である", "object": "駒木乃英人", "object_type": "人物", "props": {"続柄": "母方の祖父"}},
+    {"subject": "佐野綾子", "subject_type": "人物", "relation": "祖母である", "object": "駒木乃英人", "object_type": "人物", "props": {"続柄": "母方の祖母"}},
+    {"subject": "佐野源蔵", "subject_type": "人物", "relation": "結婚する", "object": "佐野綾子", "object_type": "人物"}
+  ],
+  "node_props": [
+    {"entity": "佐野源蔵", "key": "経歴", "value": "ハルビンからの引揚者"},
+    {"entity": "佐野綾子", "key": "経歴", "value": "満州映画の若手女優。ハルビンからの引揚者"},
+    {"entity": "佐野綾子", "key": "芸名", "value": "英綾子"},
+    {"entity": "佐野綾子", "key": "孫の名前との関係", "value": "孫・英人の「英」の字は、この芸名から取られた"}
+  ]
+}
+```
+
+- Pick one direction for a relationship and do not also write the reverse (`孫である` "is the grandchild of"); it would be the same relation twice and use up the edge cap
+- Details such as "on the mother's side" go into `props` instead of new predicates
+- A background or stage name that belongs to one person goes into `node_props`. Where his name came from concerns him too, but it hangs on the grandmother to respect the property limit (A-1)
+
+**Reached by this question**: 「佐野源蔵はどんな人？」 → seed 佐野源蔵 → 佐野綾子, 駒木乃英人
+
+### A-3. Career and affiliation (period and role in props)
+
+> **Source**: "Joining Hinode Systems" in Sample02_Experience: a mid-sized system developer; he was put in the team for SalesCube, a sales management system. / "Leaving": quit after six years. / "Found out at work": called in by his boss.
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "勤務する", "object": "日之出システムズ", "object_type": "組織", "props": {"期間": "2013年4月〜2019年3月", "役割": "販売管理システムSalesCubeの開発"}},
+    {"subject": "日之出システムズ", "subject_type": "組織", "relation": "開発する", "object": "SalesCube", "object_type": "製品"},
+    {"subject": "大槻信也", "subject_type": "人物", "relation": "所属する", "object": "日之出システムズ", "object_type": "組織", "props": {"役割": "駒木乃の元上司"}}
+  ],
+  "node_props": [
+    {"entity": "日之出システムズ", "key": "業種", "value": "中堅のシステム開発会社"}
+  ]
+}
+```
+
+- Do not make joining and leaving two edges; put both into one edge's `期間` (period). With an end date, a past employer is never mistaken for the current one
+- Connect a boss or colleague to the same organisation rather than person-to-person; the organisation then reaches everyone. The detail goes into `役割` (role)
+
+**Reached by this question**: 「日之出システムズでは何をしていた？」 → seed 日之出システムズ → 駒木乃英人 (with period and role), SalesCube, 大槻信也
+
+### A-4. Events (make the event a node and gather everyone on it)
+
+> **Source**: "Swept out at Byron Bay" in Sample02_Experience: caught in a rip current while surfing. / "The day after the rescue": Tom only said "next time don't fight the current, swim sideways".
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "遭う", "object": "オーストラリアでの遭難", "object_type": "出来事", "props": {"時期": "2010年2月"}},
+    {"subject": "オーストラリアでの遭難", "subject_type": "出来事", "relation": "起きる", "object": "バイロンベイ", "object_type": "場所"},
+    {"subject": "トム・ドハティ", "subject_type": "人物", "relation": "救助に当たる", "object": "オーストラリアでの遭難", "object_type": "出来事", "props": {"役割": "ライフセーバー"}}
+  ],
+  "node_props": [
+    {"entity": "オーストラリアでの遭難", "key": "内容", "value": "サーフィン中に離岸流に流された"},
+    {"entity": "トム・ドハティ", "key": "かけられた言葉", "value": "「次は流れに逆らうな、横に泳げ」"}
+  ]
+}
+```
+
+- For an event involving when, where and who, make the event itself a node and connect the people and the place to it. Linking person to person locks the event inside the edge's `props`, where it cannot be walked
+- Name the event with words a question would contain ("遭難" = being lost at sea). The sample's `dictionary.json` has the alias `"遭難": "オーストラリアでの遭難"`, so a question saying just "遭難" seeds it
+
+**Reached by this question**: 「遭難したとき誰に助けられた？」 → seed オーストラリアでの遭難（別名「遭難」から） → トム・ドハティ, バイロンベイ
+
+### A-5. Works and articles (connect to the outlet and the theme)
+
+> **Source**: "Thirty-seven seconds a piece" in Sample10_Articles (ATLAS Japan / labour): a long report from a week inside a garment factory in Dhaka, built around worker Rafia demonstrating how long one piece takes.
+
+```json
+{
+  "triples": [
+    {"subject": "一枚三十七秒", "subject_type": "作品", "relation": "掲載される", "object": "ATLAS日本版", "object_type": "媒体", "props": {"掲載日": "2019年12月20日", "形式": "長編ルポ"}},
+    {"subject": "一枚三十七秒", "subject_type": "作品", "relation": "分類される", "object": "労働", "object_type": "カテゴリ"},
+    {"subject": "労働", "subject_type": "カテゴリ", "relation": "属する", "object": "取材テーマ", "object_type": "領域"},
+    {"subject": "一枚三十七秒", "subject_type": "作品", "relation": "舞台とする", "object": "ダッカ", "object_type": "場所"},
+    {"subject": "ラフィア・ベグム", "subject_type": "人物", "relation": "登場する", "object": "一枚三十七秒", "object_type": "作品", "props": {"役割": "一枚を仕上げる時間を実演した縫製工"}},
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "寄稿する", "object": "ATLAS日本版", "object_type": "媒体"}
+  ]
+}
+```
+
+- Do not draw `執筆する` (writes) from the protagonist to every article: with 50 articles, 50 edges pile up on him and most are cut by the cap (4.2)
+- Draw one `寄稿する` (contributes to) edge from him to the outlet, written again in every article row; duplicates merge into one (4.3)
+- Connect the article to its outlet, theme, setting and the people in it. It is then reached from "the article on Dhaka" and from "the article Rafia appears in"
+
+**Reached by this question**: 「ダッカの縫製工場の記事は？」 → seed ダッカ → 一枚三十七秒, ラフィア・ベグム
+
+### A-6. Likes and ratings (three layers, rating as a props value)
+
+> **Source**: "Quitting" in Sample02_Experience: he left the football club in the end. / "Finding freestyle football": no winning or losing, no coach; he started kicking alone the next day. / "The first trick that connected": the day Around the World went ten in a row.
+
+```json
+{
+  "triples": [
+    {"subject": "フリースタイルフットボール", "subject_type": "活動", "relation": "分類される", "object": "スポーツ", "object_type": "カテゴリ", "props": {"駒木乃の評価": "続けている。勝ち負けも顧問もないところが合う", "始めた時期": "2000年9月"}},
+    {"subject": "サッカー部", "subject_type": "組織", "relation": "分類される", "object": "スポーツ", "object_type": "カテゴリ", "props": {"駒木乃の評価": "顧問と合わず、2000年に退部"}},
+    {"subject": "スポーツ", "subject_type": "カテゴリ", "relation": "属する", "object": "趣味", "object_type": "領域"},
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "関心を持つ", "object": "趣味", "object_type": "領域"}
+  ],
+  "node_props": [
+    {"entity": "フリースタイルフットボール", "key": "最初に決まった技", "value": "アラウンド・ザ・ワールド（2001年に10回続いた）"}
+  ]
+}
+```
+
+- Use the three layers protagonist → domain (hobbies) → subcategory (sports) → item (4.3)
+- Do not split likes and dislikes into predicates; fix the key `駒木乃の評価` (Komakino's view) and say it in the value. Something he kept and something he quit use the same key (section 5)
+- Asked "what are his hobbies?", both he and "hobbies" become seeds, and the items are two hops away
+
+**Reached by this question**: 「駒木乃さんの趣味は？」 → seed 駒木乃英人・趣味 → スポーツ, フリースタイルフットボール
+
+### A-7. Ways of working (leave the opinion text to Vector)
+
+> **Source**: "My first real interview" in Sample02_Experience: on the recording, every question he asked was leading. / "Practising dropping questions": he cut his prepared questions to three; once he stopped filling silences, people started talking on their own.
+
+```json
+{
+  "triples": [
+    {"subject": "質問を三つに絞る", "subject_type": "方法", "relation": "分類される", "object": "取材の方法", "object_type": "カテゴリ", "props": {"駒木乃の評価": "実践している。沈黙を埋めないと相手から話し始める", "始めた時期": "2016年9月"}},
+    {"subject": "誘導質問", "subject_type": "方法", "relation": "分類される", "object": "取材の方法", "object_type": "カテゴリ", "props": {"駒木乃の評価": "避けている。最初の取材で、自分の質問が全部誘導だったと気づいた"}},
+    {"subject": "取材の方法", "subject_type": "カテゴリ", "relation": "属する", "object": "仕事の流儀", "object_type": "領域"},
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "関心を持つ", "object": "仕事の流儀", "object_type": "領域"}
+  ]
+}
+```
+
+- Keep the opinion text itself out of the graph and in the Vector RAG body. The graph holds only what it is about (the node) and his stance (`駒木乃の評価`)
+- Write what he does and what he avoids the same way; the difference is in the value
+
+**Reached by this question**: 「取材の方法で気をつけていることは？」 → seed 取材の方法 → 質問を三つに絞る, 誘導質問 (each with his view)
+
+### A-8. Places (add facts that are certainly true)
+
+> **Source**: "The blackboard at the camp school" in Sample03_Impressions (Zaatari, Jordan): three languages on one blackboard. / "Nour's notebook": the box for her dream for the future was left blank.
+
+```json
+{
+  "triples": [
+    {"subject": "ザアタリ難民キャンプ", "subject_type": "場所", "relation": "所在する", "object": "ヨルダン", "object_type": "場所"},
+    {"subject": "ザアタリ難民キャンプ", "subject_type": "場所", "relation": "分類される", "object": "移民・難民", "object_type": "カテゴリ", "props": {"駒木乃の関わり": "現地取材（2024年1〜2月）"}},
+    {"subject": "移民・難民", "subject_type": "カテゴリ", "relation": "属する", "object": "取材テーマ", "object_type": "領域"},
+    {"subject": "ヌール・ハッダード", "subject_type": "人物", "relation": "暮らす", "object": "ザアタリ難民キャンプ", "object_type": "場所", "props": {"立場": "キャンプ内の学校の生徒"}}
+  ],
+  "node_props": [
+    {"entity": "ザアタリ難民キャンプ", "key": "学校の様子", "value": "三つの言語が同じ黒板に並ぶ"}
+  ]
+}
+```
+
+- One certain general fact, such as "the Zaatari camp is in Jordan", lets a question about "Jordan" reach it (4.4)
+- About people, write only what the source says (that Nour is a pupil is in the source)
+
+**Reached by this question**: 「ヨルダンで取材したことは？」 → seed ヨルダン → ザアタリ難民キャンプ, 移民・難民, ヌール・ハッダード
+
+### A-9. Information that changes over time (the newer row wins)
+
+> **Source**: "Joining Hinode Systems" (2013/4/1) and "Going freelance" (2019/4/15) in Sample02_Experience: he spent three days on what to put on his business card and printed "journalist".
+
+Row 1 (`create_date`: 2013/4/1)
+
+```json
+{
+  "node_props": [
+    {"entity": "駒木乃英人", "key": "肩書き", "value": "システム開発会社の社員"}
+  ]
+}
+```
+
+Row 2 (`create_date`: 2019/4/15)
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "経験する", "object": "独立", "object_type": "出来事", "props": {"時期": "2019年4月"}}
+  ],
+  "node_props": [
+    {"entity": "駒木乃英人", "key": "肩書き", "value": "フリージャーナリスト"}
+  ]
+}
+```
+
+- When several rows set the same key (`肩書き`, title) on the same node, the value from the row with the newest `create_date` (the Notion timestamp column) stays; older values leave the graph
+- If the old value is also asked about, keep it as an edge with a period (A-3) rather than a property. The text stays on the Vector side for the story
+- Without `create_date`, every row gets the ingestion date and there is no telling which is newer (section 8)
+
+**Reached by this question**: 「駒木乃さんの肩書きは？」 → seed 駒木乃英人 → "肩書き = フリージャーナリスト" (the 2013 value is gone), 独立
+
+### A-10. What he turned down or gave up (write what happened)
+
+> **Source**: "The job I turned down" (2024/8/14) in Sample02_Experience: he refused a commission whose conclusion an advertiser had fixed in advance; it was worth a third of his yearly income. / "A commission with the conclusion first" in Sample10_Articles (Frontline Review).
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "断る", "object": "結論が先にある記事の依頼", "object_type": "出来事", "props": {"時期": "2024年8月", "理由": "広告主の意向で結論が決まっていた", "規模": "年間収入の三分の一に相当"}},
+    {"subject": "結論が先にある依頼", "subject_type": "作品", "relation": "題材とする", "object": "結論が先にある記事の依頼", "object_type": "出来事"},
+    {"subject": "結論が先にある依頼", "subject_type": "作品", "relation": "掲載される", "object": "Frontline Review", "object_type": "媒体", "props": {"掲載日": "2024年9月3日"}}
+  ]
+}
+```
+
+- Do not create a "does not ..." relation, which would connect to something that does not exist. Use what happened (`断る`, turned down) as the predicate and make what he turned down an event node; reasons and size go into `props`
+- Connecting the article he wrote about it lets the article lead to the story too (give the article and the event different names so they stay two nodes)
+- Only the first three `props` of an edge reach the prompt; write the important ones first
+
+**Reached by this question**: 「結論が先にある依頼を断ったのはなぜ？」 → seed 結論が先にある依頼 → 結論が先にある記事の依頼 (with reason and size), 駒木乃英人, Frontline Review
+
+### A-11. Rows about someone else (a shop or an organisation)
+
+> **Source**: "The back door of Bar Cielo" in Sample02_Experience: his stepfather's bar was called Cielo, Spanish for "sky", though the stepfather said he chose it for the sound. / "The listener at the counter": helping with Sunday prep, he heard the early customers' grumbles. / "My stepfather collapses": Cielo closed for a month.
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃真吾", "subject_type": "人物", "relation": "経営する", "object": "バー Cielo", "object_type": "組織"},
+    {"subject": "バー Cielo", "subject_type": "組織", "relation": "所在する", "object": "墨田", "object_type": "場所"},
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "手伝う", "object": "バー Cielo", "object_type": "組織", "props": {"内容": "日曜の仕込み。開店前の客の愚痴を聞いた"}}
+  ],
+  "node_props": [
+    {"entity": "バー Cielo", "key": "名前の由来", "value": "スペイン語で「空」。継父は響きで決めた"},
+    {"entity": "バー Cielo", "key": "休業", "value": "2025年6月、継父が倒れて一ヶ月閉めた"}
+  ]
+}
+```
+
+- Even when it is not about the protagonist, something that matters to him (the family bar, an organisation he covered) is written with that node as the subject
+- Shops and organisations take `node_props` too; information that only concerns them, such as the name's origin or a closure, goes there
+
+**Reached by this question**: 「シエロの名前の由来は？」 → seed バー Cielo（別名「シエロ」から） → "名前の由来" (name origin) as a property, 駒木乃真吾, 墨田
+
+### A-12. Aliases and spelling variants (resolve them in dictionary.json)
+
+> **Source**: "Starting a blog as Eight" in Sample02_Experience / Sample04_Tweets: "The name is Eight. My grandfather was a tango dancer, and it comes from the ocho, the figure-of-eight step."
+
+```json
+{
+  "triples": [
+    {"subject": "駒木乃英人", "subject_type": "人物", "relation": "開設する", "object": "南半球の風向き", "object_type": "媒体", "props": {"時期": "2014年11月"}}
+  ],
+  "node_props": [
+    {"entity": "駒木乃英人", "key": "ペンネーム", "value": "Eight（祖父に教わったタンゴのステップ「オチョ」から）"}
+  ]
+}
+```
+
+- `dictionary.json` has `"南半球の風向き": "ブログ「南半球の風向き」"`, so the short name in the graph column still becomes the node with the full name, and a question using the short name seeds the same node
+- A `呼ばれる` (is called) edge for the pen name would be a self-loop, because `Eight` is an alias of the protagonist, and would be dropped (section 5). Write it in `node_props`
+
+**Reached by this question**: 「南半球の風向きはいつ始めた？」 → seed ブログ「南半球の風向き」（略称から） → 駒木乃英人 (with when he started it)
+
+### A-13. One line for pasting into Notion
+
+A-11 in the form you paste straight into Notion's graph column.
+
+```text
+{"triples":[{"subject":"駒木乃真吾","subject_type":"人物","relation":"経営する","object":"バー\u0020Cielo","object_type":"組織"},{"subject":"バー\u0020Cielo","subject_type":"組織","relation":"所在する","object":"墨田","object_type":"場所"},{"subject":"駒木乃英人","subject_type":"人物","relation":"手伝う","object":"バー\u0020Cielo","object_type":"組織","props":{"内容":"日曜の仕込み。開店前の客の愚痴を聞いた"}}],"node_props":[{"entity":"バー\u0020Cielo","key":"名前の由来","value":"スペイン語で「空」。継父は響きで決めた"},{"entity":"バー\u0020Cielo","key":"休業","value":"2025年6月、継父が倒れて一ヶ月閉めた"}]}
+```
+
+- No spaces between JSON tokens; one line
+- A half-width space inside a value (such as `バー Cielo`) is written `\u0020`, so the paste cannot turn it into a line break, break the JSON and send the row to LLM extraction (section 2). It is read back as a normal space
+- Sort the table by ID before pasting (section 7)
