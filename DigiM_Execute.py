@@ -52,6 +52,8 @@ def _parse_execution_settings(execution):
         "RAG_query_gene":    execution.get("RAG_QUERY_GENE", True),
         "web_search":        execution.get("WEB_SEARCH", False),
         "web_search_engine": execution.get("WEB_SEARCH_ENGINE", ""),
+        # How many searches a broad question may fan out to (None = setting.yaml).
+        "web_search_max_queries": execution.get("WEB_SEARCH_MAX_QUERIES"),
         # Default ON: web-search results are wrapped in a short guardrail
         # that tells the LLM to keep persona/context in charge and treat the
         # snippet as reference material only. Turning it off passes the raw
@@ -599,7 +601,7 @@ def _saved_answer(session, seq):
 # B-4: Run Thinking Agent (analyze the question and decide execution parameters)
 def _run_thinking_agent(service_info, user_info, session_id, session_name,
                         support_agent, agent, user_query, digest_text, situation_prompt,
-                        previous_thinking=None, web_search_preview=""):
+                        previous_thinking=None, web_search_preview="", web_search_max=1):
     """Run Thinking Agent and return the decision JSON and logs.
 
     When called inside a multi-turn Thinking loop (`MAX_THINKING_TURNS>1`),
@@ -664,7 +666,8 @@ def _run_thinking_agent(service_info, user_info, session_id, session_name,
     _prev_snippet = ""
     if previous_thinking and isinstance(previous_thinking, dict):
         _keep = ("reasoning", "habit", "web_search", "web_search_engine",
-                 "web_search_query", "rag_query_gene", "rag_query_hint",
+                 "web_search_query", "web_search_scope", "web_search_axis",
+                 "web_search_candidates", "web_search_aspects", "rag_query_gene", "rag_query_hint",
                  "rag_query_generators", "books", "tools", "sufficient")
         _prev_snippet = _json.dumps(
             {k: previous_thinking[k] for k in _keep if k in previous_thinking},
@@ -687,6 +690,7 @@ def _run_thinking_agent(service_info, user_info, session_id, session_name,
         "RagGenMax": _rag_generator_max_calls(agent),
         "PreviousThinking": _prev_snippet,
         "WebSearchPreview": web_search_preview or "",
+        "WebSearchMax": web_search_max,
     }
     agent_file = dma.resolve_support_agent(
         support_agent["THINKING"], getattr(agent, "agent", None))
@@ -1185,14 +1189,17 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
                           + ", ".join(_ws_skill_names) + " already ran]"
                           + str(datetime.now()) + "<br>")
     if cfg["web_search"] and not _ws_skill_names:
-        _st = dmmsg.status(session, "web_search_start", service_info)
+        # Prefer the Thinking-generated web search query (and themes), if any
+        _thinking_result = execution.get("_THINKING_RESULT", {})
+        _ws_plan = dmt.plan_web_search(
+            user_query, _thinking_result, digest_text, situation_prompt, situation_prompt_support,
+            dmt.web_search_max_queries(cfg["web_search_max_queries"]))
+        search_text = dmt.plan_search_text(_ws_plan)
+        _ws_plan_log = {}
+        _st = (dmmsg.status(session, "web_search_multi", service_info, count=len(_ws_plan))
+               if len(_ws_plan) > 1 else dmmsg.status(session, "web_search_start", service_info))
         yield service_info, user_info, "[STATUS]" + _st, [], []
         timestamp_log += "[06.Web search start]" + str(datetime.now()) + "<br>"
-        # Prefer the Thinking-generated web search query, if any
-        _thinking_result = execution.get("_THINKING_RESULT", {})
-        search_text = dmt.build_web_search_text(
-            user_query, _thinking_result.get("web_search_query", ""), digest_text,
-            situation_prompt, situation_prompt_support)
         _setting = system_setting_dict
         web_engine = cfg["web_search_engine"] or _setting.get("WEB_SEARCH_DEFAULT", "Perplexity")
         _web_model_map = {
@@ -1215,11 +1222,18 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
             web_result_text = _wsc["result_text"]
             export_urls = _wsc.get("urls") or []
             web_duration = float(_wsc.get("duration_sec") or 0.0)
+            _ws_plan_log = _wsc.get("plan") or {}
         else:
             t_web_start = datetime.now()
-            _, _, web_result_text, export_urls = dmt.call_function_by_name(
-                service_info, user_info, "WebSearch",
-                session_id, session_name, agent_file, search_text, [], {}, engine=web_engine)
+            if len(_ws_plan) > 1:
+                web_result_text, export_urls, _ws_searches = dmt.run_web_search_plan(
+                    service_info, user_info, session_id, session_name, agent_file,
+                    _ws_plan, engine=web_engine)
+                _ws_plan_log = dict(dmt.plan_log(_ws_plan, _thinking_result), searches=_ws_searches)
+            else:
+                _, _, web_result_text, export_urls = dmt.call_function_by_name(
+                    service_info, user_info, "WebSearch",
+                    session_id, session_name, agent_file, search_text, [], {}, engine=web_engine)
             web_duration = round((datetime.now() - t_web_start).total_seconds(), 2)
         # Guardrails around the raw search text — LLMs tend to over-defer to
         # large chunks of external text (tone drifts, conversation context is
@@ -1240,6 +1254,8 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         else:
             web_context = "\n" + web_result_text + "\n"
         web_search_log = {"engine": web_engine, "model": web_model, "duration_sec": web_duration, "search_text": search_text, "urls": export_urls, "web_context": web_context}
+        if _ws_plan_log:
+            web_search_log["plan"] = _ws_plan_log
         timestamp_log += f"[06.Web search done ({web_engine}/{web_model}, {web_duration}s)]" + str(datetime.now()) + "<br>"
 
     # CONTEXT SKILLs that returned URL export_contents get merged into
@@ -2239,6 +2255,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
             thinking_log = {}
             thinking_history = []
             _web_preview_for_next = ""
+            _ws_max = dmt.web_search_max_queries(cfg["web_search_max_queries"])
             for _turn_idx in range(_max_turns):
                 _label = "Thinking" if _max_turns == 1 else f"Thinking (turn {_turn_idx + 1}/{_max_turns})"
                 _st = (dmmsg.status(session, "thinking", service_info) if _max_turns == 1 else
@@ -2251,6 +2268,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                     _thinking_digest, _thinking_situation,
                     previous_thinking=(thinking_result if _turn_idx > 0 else None),
                     web_search_preview=_web_preview_for_next,
+                    web_search_max=_ws_max,
                 )
                 if _tl is not None:
                     _tl = dict(_tl); _tl["turn"] = _turn_idx + 1
@@ -2279,20 +2297,26 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                 if not _want_search:
                     _web_preview_for_next = ""
                     continue
-                _preview_query = _tr.get("web_search_query", "") or ""
                 _ws_main, _ws_support = _situation_prompts(in_situation)
-                _search_text = dmt.build_web_search_text(
-                    user_query, _preview_query, _thinking_digest, _ws_main, _ws_support)
+                _ws_plan = dmt.plan_web_search(
+                    user_query, _tr, _thinking_digest, _ws_main, _ws_support, _ws_max)
+                _search_text = dmt.plan_search_text(_ws_plan)
                 _st = (dmmsg.status(session, "thinking_preview", service_info) if _max_turns == 1 else
                        dmmsg.status(session, "thinking_turn_preview", service_info,
                                     turn=_turn_idx + 1, max_turns=_max_turns))
                 yield service_info, user_info, "[STATUS]" + _st + "...", {}
                 try:
                     _t_start = datetime.now()
-                    _, _, _ws_text, _ws_urls = dmt.call_function_by_name(
-                        service_info, user_info, "WebSearch",
-                        session_id, session_name, in_agent_file, _search_text, [], {},
-                        engine=_preview_engine)
+                    _ws_searches = []
+                    if len(_ws_plan) > 1:
+                        _ws_text, _ws_urls, _ws_searches = dmt.run_web_search_plan(
+                            service_info, user_info, session_id, session_name, in_agent_file,
+                            _ws_plan, engine=_preview_engine)
+                    else:
+                        _, _, _ws_text, _ws_urls = dmt.call_function_by_name(
+                            service_info, user_info, "WebSearch",
+                            session_id, session_name, in_agent_file, _search_text, [], {},
+                            engine=_preview_engine)
                     _ws_dur = round((datetime.now() - _t_start).total_seconds(), 2)
                     in_execution["_WEB_SEARCH_CACHE"] = {
                         "engine": _preview_engine,
@@ -2300,6 +2324,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                         "result_text": _ws_text,
                         "urls": _ws_urls or [],
                         "duration_sec": _ws_dur,
+                        "plan": dict(dmt.plan_log(_ws_plan, _tr), searches=_ws_searches)
+                                if _ws_searches else {},
                     }
                     _web_preview_for_next = _ws_text or ""
                 except Exception as _ws_e:
@@ -2523,6 +2549,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
             _add_info = dict(_cfg_sk.get("ARGS_HINT") or {})
             _skill_input = user_query
             _is_ws = _sk == "WebSearch" or str(_sk).startswith("WebSearch_")
+            _ws_plan, _ws_plan_log = None, {}
             if _is_ws:
                 # A WebSearch SKILL used to receive the bare question, with no
                 # situation, date, digest or Thinking query — so "yesterday"
@@ -2532,9 +2559,10 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                     _, _, _dd = session.get_history_max_digest()
                     _ws_digest = _dd.get("text", "") if isinstance(_dd, dict) else ""
                 _ws_main, _ws_support = _situation_prompts(in_situation)
-                _skill_input = dmt.build_web_search_text(
-                    user_query, (thinking_result or {}).get("web_search_query", ""),
-                    _ws_digest, _ws_main, _ws_support)
+                _ws_plan = dmt.plan_web_search(
+                    user_query, thinking_result or {}, _ws_digest, _ws_main, _ws_support,
+                    dmt.web_search_max_queries(cfg["web_search_max_queries"]))
+                _skill_input = dmt.plan_search_text(_ws_plan)
                 if _sk == "WebSearch":
                     _add_info.setdefault("engine", cfg["web_search_engine"]
                                          or system_setting_dict.get("WEB_SEARCH_DEFAULT", "Perplexity"))
@@ -2546,6 +2574,21 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                 _skill_exp = _wsc.get("urls") or []
                 _skill_meta = {"model": "", "prompt_token": 0, "response_token": 0,
                                "error": False, "cached": True}
+                _ws_plan_log = _wsc.get("plan") or {}
+            elif _ws_plan and len(_ws_plan) > 1:
+                _st = dmmsg.status(session, "web_search_multi", service_info, count=len(_ws_plan))
+                yield service_info, user_info, "[STATUS]" + _st, {}
+                _t0 = time.perf_counter()
+                _skill_out, _skill_exp, _ws_searches = dmt.run_web_search_plan(
+                    service_info, user_info, session_id, session_name, in_agent_file,
+                    _ws_plan, engine=_add_info.get("engine"), skill=_sk)
+                _skill_meta = {"model": "", "prompt_token": 0, "response_token": 0,
+                               "error": not _skill_out,
+                               "duration_sec": round(time.perf_counter() - _t0, 3)}
+                if not _skill_out:
+                    _skill_out = f"[Error running SKILL:{_sk}] " + "; ".join(
+                        s["error"] for s in _ws_searches if s.get("error"))
+                _ws_plan_log = dict(dmt.plan_log(_ws_plan, thinking_result), searches=_ws_searches)
             else:
                 _skill_out, _skill_exp, _skill_meta = _invoke_skill(
                     service_info, user_info, session_id, session_name,
@@ -2575,6 +2618,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                 "duration_sec": _skill_meta.get("duration_sec"),
                 "error": bool(_skill_meta.get("error")),
             }
+            if _ws_plan_log:
+                _skill_ctx_logs[_sk]["plan"] = _ws_plan_log
         # Stash BEFORE logs on the practice-execution so downstream can
         # persist them into `prompt.skills` (mirrors how `web_search_log`
         # is persisted via `prompt.web_search`).

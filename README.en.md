@@ -1749,6 +1749,7 @@ Optional top-level block on the agent JSON. Holds this agent's defaults for the 
     "META_SEARCH": true,
     "WEB_SEARCH_GUARDRAIL": true,
     "WEB_SEARCH_ENGINE": "",
+    "WEB_SEARCH_MAX_QUERIES": 4,
     "MAX_PERSONAS": 3,
     "PERSONAS_SELECTED": "ALL",
     "PERSONAS_MODE": "INDEPENDENT",
@@ -1770,7 +1771,7 @@ Optional top-level block on the agent JSON. Holds this agent's defaults for the 
 
 Fields you omit fall through to the user's `Defaults`. The natural split: pure user preferences (language, speaking style, Streaming on/off) live in `Defaults`; per-agent recommendations (RAG query generation, meta search on/off) live here.
 
-> **Settings that became SKILLs do not belong here.** Web Search / Reference Knowledge / Diagrams / Match input language moved to SKILL, so their per-agent default lives in `SKILL.TOOLS.<name>.DEFAULT`. `WEB_SEARCH` / `CITE_KNOWLEDGE` / `DIAGRAM_MODE` / `EMPHASIS_MODE` are **no longer read from EXECUTION_DEFAULTS** — writing one setting in two places lets the SKILL side win silently. `WEB_SEARCH_GUARDRAIL` and `WEB_SEARCH_ENGINE` stay, because those widgets still exist inside Skills.
+> **Settings that became SKILLs do not belong here.** Web Search / Reference Knowledge / Diagrams / Match input language moved to SKILL, so their per-agent default lives in `SKILL.TOOLS.<name>.DEFAULT`. `WEB_SEARCH` / `CITE_KNOWLEDGE` / `DIAGRAM_MODE` / `EMPHASIS_MODE` are **no longer read from EXECUTION_DEFAULTS** — writing one setting in two places lets the SKILL side win silently. `WEB_SEARCH_GUARDRAIL`, `WEB_SEARCH_ENGINE` and `WEB_SEARCH_MAX_QUERIES` stay, because those widgets still exist inside Skills (`WEB_SEARCH_MAX_QUERIES` caps the searches a broad question runs; see Web search settings).
 
 #### HABIT (behavior switching)
 
@@ -2713,6 +2714,18 @@ Enabling Web search lets you supplement the input to the LLM with the latest inf
 
 **Search text and situation**: the built-in web search, Thinking's preview search and the `WebSearch` BEFORE SKILL all build their search text with the same function (`_build_web_search_text`): what to search for (Thinking's query when it made one), the original question, the conversation so far (with MEMORY_USE), the current situation (situation text and date/time), plus a date anchor ("今日の日付は YYYY年MM月DD日 です"). Engines resolve "yesterday" / "recently" against their own idea of today, so every path carries the situation's date (the real date under No Date). The `WebSearch` SKILL uses the engine selected in the UI unless its ARGS_HINT names one, and reuses Thinking's preview result when the text and engine match instead of searching twice. The text actually sent is visible as `search_text` in the web-search log under Detail Information.
 
+**Broad questions run one overview search plus searches by theme, in parallel**: with Thinking Mode on, Thinking also judges how broad the question is. A pointed question (a date, a latest figure, a definition) still runs one search. A question that needs the whole picture — an evaluation, an overview, a trend, a comparison, a should-we — runs one **overview and recent developments** search plus **searches by theme**, in parallel (at most `WEB_SEARCH_MAX_QUERIES` in total, 4 by default). One search only gathered the best-known areas: asked to evaluate the von der Leyen Commission, it brought back nothing on digital regulation or migration.
+
+- **How the themes are chosen**: Thinking picks one axis to cut by (an evaluation of a person or organisation: their remit; a should-we: each side's grounds; a comparison: the points compared), writes out every candidate in that axis's scope whether well known or not, then groups the candidates into themes of at most three without dropping any. Writing them out before grouping is what keeps the pick from leaning towards the famous areas. The number of themes follows the number of candidates — no theme is made to fill a slot, so a medium-sized question gets 2–3 searches.
+- **The overview search**: the candidates come from the model's knowledge, so this search picks up what it does not know. It is asked to put recent developments first.
+- **Each theme's search**: it gets the list of items to cover and is told not to drop any, and to keep to `WEB_SEARCH_ASPECT_CHARS` (1,200 by default). An engine that ignores the length is cut at a line break at 1.5 times that.
+- **Merging**: each theme goes under a 【】 heading in one result. Numbered citations such as `[1]` are renumbered into the merged source list (a number outside that search's own list is dropped). A failed search leaves its theme out and the turn goes on.
+- **Wait and size**: in parallel, the wait is the slowest single search (measured: 20–26 s for four; a single search has a median of 17 s). The result is about 2,500–3,000 characters for one search and about 6,000 for four. Thinking's longer output adds a few seconds to Thinking.
+- **Changing the limit**: the WebUI's **Max searches (broad questions)** under Skills, the API's `web_search_max_queries`, the agent's `EXECUTION_DEFAULTS.WEB_SEARCH_MAX_QUERIES` (same precedence as the other fields), then `WEB_SEARCH_MAX_QUERIES` in `setting.yaml`. `1` means always one search, and Thinking is not asked for a plan. With Thinking Mode off it is always one search.
+- **The instruction**: `Web Search Plan` in `prompt_templates`, inserted at `{WebSearchPlan}` and `{WebSearchPlanKeys}` in `Thinking Agent` (empty when the limit is 1). A custom Thinking template without those two placeholders keeps one search.
+- **Checking it**: how the search was cut (axis, candidates, each search's characters / URLs / time, candidates no theme covered) is shown as **Web search plan** in Detail Information. All three paths (built-in web search, Thinking's preview search, the `WebSearch` skill) use the same plan, and the preview result is still reused.
+- **Personas in parallel**: an agent that runs its personas through the chain's `PERSONAS` (The Round, for example) shares one turn's search among them. An agent whose personas are picked in the WebUI and run in parallel still runs Thinking and the search per persona, so the number of searches multiplies by the number of personas.
+
 #### Outbound guardrail (confidential-data filter)
 
 A web-search query is assembled from the user's chat input, so posting it to a third-party search API can carry confidential text out of the system. [DigiM_Guardrail.py](DigiM_Guardrail.py) intercepts it **at that egress point**.
@@ -2748,6 +2761,10 @@ Set the default engine and parameters of each engine in `setting.yaml`.
 ```yaml
 # Default search engine (Perplexity / OpenAI / AzureOpenAI / Bedrock / Google / Claude)
 WEB_SEARCH_DEFAULT: "OpenAI"
+
+# Searches a broad question may use (one overview + themes; 1 = always one, 6 at most), and the length each keeps to
+WEB_SEARCH_MAX_QUERIES: 4
+WEB_SEARCH_ASPECT_CHARS: 1200
 
 # Perplexity
 PERPLEXITY_URL: "https://api.perplexity.ai/chat/completions"
@@ -4311,6 +4328,7 @@ API default values are used for omitted parameters. When the agent has `EXECUTIO
 | `web_search` | `false` | Web search (when `true`, searches with the engine specified by `web_search_engine`) |
 | `web_search_engine` | `WEB_SEARCH_DEFAULT` in `setting.yaml` | Web search engine (`Perplexity` / `OpenAI` / `Google`, ...). An engine not in `WEB_SEARCH_ENGINES_AVAILABLE` is replaced by the default (as in the WebUI). Not used when `web_search` is `false` |
 | `web_search_guardrail` | `true` | Wrap web-search results in a "reference material" instruction that keeps the LLM's persona and conversation context in charge. Set `false` to pass the raw snippet through unwrapped |
+| `web_search_max_queries` | the agent's `EXECUTION_DEFAULTS`, then `WEB_SEARCH_MAX_QUERIES` in `setting.yaml` (4) | Searches a broad question may use: one overview plus searches by theme, in parallel (1–6). `1` = always one search. Only with Thinking Mode on. The limit is `web_search.max_queries_limit` in `chat_options` |
 | `private_mode` | `false` | Private Mode. When `true`, RAG data with `private: true` is excluded from search |
 | `personas` | (unset) | Persona ids (from `chat_options`' `orgs[].personas`). Two or more run in parallel and the turn holds one answer per persona. Ids not found come back in `personas_ignored`. The agent's initial selection (`EXECUTION_DEFAULTS.PERSONAS_SELECTED`) is in `chat_options`' `orgs[].initial_persona_ids`; it is not applied when `personas` is omitted, and everyone in the ORG is then a candidate for the auto-select. When given, only those personas are candidates |
 | `org` | The agent's first ORG | The ORG to find the personas in (`chat_options`' `orgs[].org`). Left out, the agent's ORGs are searched in order |

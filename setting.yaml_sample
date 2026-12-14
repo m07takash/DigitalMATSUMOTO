@@ -74,6 +74,14 @@ MAX_PARALLEL_PERSONAS: 4
 MAX_PERSONAS: 3
 # Default web-search engine. Must be one of the keys in WEB_SEARCH_ENGINES_AVAILABLE.
 WEB_SEARCH_DEFAULT: "OpenAI"
+# Web search breadth. With Thinking Mode on, a broad question (an evaluation,
+# an overview, a trend, a comparison) runs one overview search plus searches
+# by theme, in parallel; a pointed question still runs one. This is the total
+# number of searches a broad question may use (1 = always one search, 6 at most).
+# The WebUI (Skills > web search), the API and agent EXECUTION_DEFAULTS can override it.
+WEB_SEARCH_MAX_QUERIES: 4
+# Length each of those searches is asked to keep to (characters).
+WEB_SEARCH_ASPECT_CHARS: 1200
 # Which engines appear in the WebUI dropdown. Comment out or remove entries
 # to hide them from the picker (the underlying function still exists; this
 # only controls the UI surface). Leave empty/missing to expose all.

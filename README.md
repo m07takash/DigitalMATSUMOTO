@@ -1763,6 +1763,7 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
     "META_SEARCH": true,
     "WEB_SEARCH_GUARDRAIL": true,
     "WEB_SEARCH_ENGINE": "",
+    "WEB_SEARCH_MAX_QUERIES": 4,
     "MAX_PERSONAS": 3,
     "PERSONAS_SELECTED": "ALL",
     "PERSONAS_MODE": "INDEPENDENT",
@@ -1784,7 +1785,7 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
 
 省略されたフィールドはユーザー Defaults が生きます。「ユーザーの好み（言語 / speaking style / streaming ON/OFF 等）」は Defaults、「エージェントごとの推奨（RAG クエリ生成やメタ検索の ON/OFF 等）」は EXECUTION_DEFAULTS、という棲み分け。
 
-> **SKILL になった項目はここに書きません。** Web Search / Reference Knowledge / Diagrams / Match input language は SKILL に移ったため、エージェント単位の既定値は `SKILL.TOOLS.<name>.DEFAULT` が持ちます。`WEB_SEARCH` / `CITE_KNOWLEDGE` / `DIAGRAM_MODE` / `EMPHASIS_MODE` は **EXECUTION_DEFAULTS から読まなくなりました**（同じ設定を2か所に書けると、SKILL 側が黙って勝つ形になるため）。`WEB_SEARCH_GUARDRAIL` と `WEB_SEARCH_ENGINE` は Skills の中に残っているウィジェットなので、ここに残ります。
+> **SKILL になった項目はここに書きません。** Web Search / Reference Knowledge / Diagrams / Match input language は SKILL に移ったため、エージェント単位の既定値は `SKILL.TOOLS.<name>.DEFAULT` が持ちます。`WEB_SEARCH` / `CITE_KNOWLEDGE` / `DIAGRAM_MODE` / `EMPHASIS_MODE` は **EXECUTION_DEFAULTS から読まなくなりました**（同じ設定を2か所に書けると、SKILL 側が黙って勝つ形になるため）。`WEB_SEARCH_GUARDRAIL` / `WEB_SEARCH_ENGINE` / `WEB_SEARCH_MAX_QUERIES` は Skills の中に残っているウィジェットなので、ここに残ります（`WEB_SEARCH_MAX_QUERIES` は広い質問の検索本数の上限。「Web検索の設定」を参照）。
 
 #### HABIT（振る舞いの切り替え）
 
@@ -2749,6 +2750,18 @@ Web検索を有効にすると、LLMへの入力にWebの最新情報を付加�
 
 **検索文とシチュエーション**: 組み込みの Web検索、Thinking の事前検索、CONTEXT スキルの `WebSearch` は、すべて同じ関数（`_build_web_search_text`）で検索文を組み立てます。中身は「検索して欲しい内容（Thinking が作ったクエリがあればそれ）」「元の質問」「これまでの会話（MEMORY_USE 時）」「今の状況（シチュエーションの文章と日時）」、それに「今日の日付は YYYY年MM月DD日 です」という日付注記です。検索エンジンは「昨日」「最近」を自分の考える今日で解釈するので、どの経路でもシチュエーションの日時を渡しています（No Date のときは実時刻）。`WebSearch` スキルは、ARGS_HINT にエンジン指定が無ければ UI で選んだエンジンを使います。Thinking の事前検索と検索文・エンジンが一致すればその結果を再利用し、同じ検索を二重に行いません。実際に送った検索文は Detail Information の Web検索ログ（`search_text`）で確認できます。
 
+**広い質問は、全体の検索1本とテーマ別の検索に分けて並列に行う**: Thinking Mode が ON のとき、Thinking は検索の広さも判定します。答えが1つの事実や数値に絞られる質問（「〜はいつ」「最新の〜は」）は、従来どおり1回だけ検索します。評価・全体像・動向・比較・是非のように対象全体を見ないと答えられない質問は、**全体像と直近の動き**の検索1本と**テーマ別**の検索を並列に行います（合計で最大 `WEB_SEARCH_MAX_QUERIES` 本、既定4本）。1回の検索では有名な分野しか集まらず、たとえば「フォン・デア・ライエン体制の評価」でデジタル規制と移民政策が抜けていたためです。
+
+- **テーマの決め方**: Thinking が、切る軸を1つ選ぶ（人物・組織の評価なら担当範囲、是非なら立場ごとの根拠、比較なら観点）→ その軸で範囲に入る候補を、有名かどうかに関係なく全部書き出す → 候補を落とさず、1テーマ3候補までにまとめる、の順で決めます。いきなり数個を選ばせると有名な分野に偏るため、書き出してからまとめます。テーマの数は候補の数で決まり、枠を埋めるためのテーマは作りません（中くらいの広さの質問は2〜3本になります）。
+- **全体像の1本**: 候補はモデルの知識から出るので、知識にない新しい出来事はこの1本で拾います。直近の動きを先に書かせます。
+- **各テーマの検索**: 調べる項目の一覧を渡して「どの項目も落とさない」と指示し、`WEB_SEARCH_ASPECT_CHARS`（既定1,200字）以内にまとめさせます。守らないエンジンの結果は、その1.5倍で行の切れ目から切ります。
+- **まとめ方**: テーマごとに【】の見出しを付けて1つの結果にします。本文の `[1]` などの番号は、まとめた出典一覧の番号に振り直します（その検索の一覧に無い番号は消します）。失敗した検索はそのテーマを抜いて続けます。
+- **待ち時間と量**: 並列なので、待ち時間は一番遅い1本で決まります（実測で4本20〜26秒。1本の検索は中央値17秒）。検索結果は1本のとき約2,500〜3,000字、4本のとき約6,000字です。Thinking の出力が増える分、Thinking も数秒延びます。
+- **上限の変え方**: WebUI の Skills の **Max searches (broad questions)**、API の `web_search_max_queries`、エージェントの `EXECUTION_DEFAULTS.WEB_SEARCH_MAX_QUERIES`（優先順は他の項目と同じ）、`setting.yaml` の `WEB_SEARCH_MAX_QUERIES` の順に決まります。`1` にすると常に1回で、Thinking にも計画を求めません。Thinking Mode が OFF のときも常に1回です。
+- **指示文**: `prompt_templates` の `Web Search Plan` です。`Thinking Agent` の `{WebSearchPlan}` と `{WebSearchPlanKeys}` に差し込まれます（上限が1のときは空）。この2つが無い独自の Thinking テンプレートでは、従来どおり1回です。
+- **確認**: どう切って何本検索したか（軸・候補・各検索の文字数／URL 数／所要時間、どのテーマにも入らなかった候補）は、Detail Information の **Web search plan** に出ます。3つの経路（組み込みの Web検索、Thinking の事前検索、`WebSearch` スキル）は同じ計画を使い、事前検索の結果も従来どおり使い回します。
+- **ペルソナを並列に走らせるとき**: チェーンの `PERSONAS` で回すエージェント（The Round など）は、ターンに1回の検索を全員で共有します。WebUI で複数のペルソナを選んで並列に走らせるエージェントは、従来どおりペルソナごとに Thinking と検索が走るので、検索の本数も人数倍になります。
+
 #### 送信前ガードレール（秘匿情報のフィルタ）
 
 Web検索クエリはユーザーのチャット入力から組み立てられるため、そのまま外部の検索APIへ送ると入力に含まれる秘匿情報が社外に出ます。これを**送信直前で遮断**するのが [DigiM_Guardrail.py](DigiM_Guardrail.py) です。
@@ -2784,6 +2797,10 @@ Web検索クエリはユーザーのチャット入力から組み立てられ�
 ```yaml
 # デフォルトの検索エンジン（Perplexity / OpenAI / AzureOpenAI / Bedrock / Google / Claude）
 WEB_SEARCH_DEFAULT: "OpenAI"
+
+# 広い質問の検索本数（全体1本＋テーマ別。1 = 常に1回、最大6）と、1本あたりの字数
+WEB_SEARCH_MAX_QUERIES: 4
+WEB_SEARCH_ASPECT_CHARS: 1200
 
 # Perplexity
 PERPLEXITY_URL: "https://api.perplexity.ai/chat/completions"
@@ -4370,6 +4387,7 @@ curl -s http://localhost:8899/jobs/540f67f1...
 | `web_search` | `false` | Web検索（`true` にすると `web_search_engine` で指定したエンジンで検索） |
 | `web_search_engine` | `setting.yaml` の `WEB_SEARCH_DEFAULT` | Web検索エンジン（`Perplexity` / `OpenAI` / `Google` など）。`WEB_SEARCH_ENGINES_AVAILABLE` に無いエンジンは既定のエンジンに置き換えます（WebUI と同じ）。`web_search` が `false` の場合は使用されない |
 | `web_search_guardrail` | `true` | Web検索結果を「参考資料」ラップで囲み、LLMがトーン/文脈を保つよう指示。`false` にすると素の検索結果テキストがそのまま渡る |
+| `web_search_max_queries` | エージェントの `EXECUTION_DEFAULTS` → `setting.yaml` の `WEB_SEARCH_MAX_QUERIES`（既定4） | 広い質問の検索本数の上限（全体1本＋テーマ別を並列に実行。1〜6）。`1` で常に1回。Thinking Mode が ON のときだけ効く。上限は `chat_options` の `web_search.max_queries_limit` |
 | `private_mode` | `false` | Private Mode。`true` にすると `private: true` のRAGデータが検索対象外になる |
 | `personas` | （未指定） | ペルソナ ID の配列（`chat_options` の `orgs[].personas`）。2つ以上で並列に実行し、1ターンに各ペルソナの回答が並ぶ。見つからない ID は `personas_ignored` で返る。エージェントの初期選択（`EXECUTION_DEFAULTS.PERSONAS_SELECTED`）は `chat_options` の `orgs[].initial_persona_ids`。省略時は使われず、自動選定の候補は ORG の全員になる。指定したときは、その人だけが候補になる |
 | `org` | エージェントの最初の ORG | ペルソナを探す ORG（`chat_options` の `orgs[].org`）。省略時はエージェントの ORG を順に探す |

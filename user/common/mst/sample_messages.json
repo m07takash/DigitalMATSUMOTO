@@ -3,6 +3,9 @@
         "web_search_start": {
             "DEFAULT": "Starting web search"
         },
+        "web_search_multi": {
+            "DEFAULT": "Searching the web ({count} searches in parallel)"
+        },
         "rag_query_gene_start": {
             "DEFAULT": "Starting RAG search-query generation"
         },

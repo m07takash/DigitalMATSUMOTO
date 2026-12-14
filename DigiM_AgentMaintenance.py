@@ -449,6 +449,12 @@ def validate(file: str, data) -> Tuple[List[str], List[str]]:
         errors.append(f"EXECUTION_DEFAULTS.DISCUSSION_SPEAKER_BIAS: must be a number from 0 to {dme.SPEAKER_BIAS_LIMIT}")
     if "DISCUSSION_RULES" in ed and not isinstance(ed["DISCUSSION_RULES"], str):
         errors.append("EXECUTION_DEFAULTS.DISCUSSION_RULES: must be text")
+    if "WEB_SEARCH_MAX_QUERIES" in ed:
+        import DigiM_Tool as dmt
+        _wl = getattr(dmt, "WEB_SEARCH_MAX_QUERIES_LIMIT", 6)
+        _wv = ed["WEB_SEARCH_MAX_QUERIES"]
+        if not isinstance(_wv, int) or isinstance(_wv, bool) or not 1 <= _wv <= _wl:
+            errors.append(f"EXECUTION_DEFAULTS.WEB_SEARCH_MAX_QUERIES: must be a whole number from 1 to {_wl}")
     if data.get("PERSONA_SOURCE"):
         import DigiM_AgentPersona as dap
         for s in dap._source_list(data["PERSONA_SOURCE"]):

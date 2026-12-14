@@ -53,10 +53,19 @@ def thinking_agent(service_info, user_info, session_id, session_name, agent_file
     else:
         prompt_temp_cd = "Thinking"
     prompt_template = agent.set_prompt_template(prompt_temp_cd)
+    # Web search breadth/themes: both placeholders collapse to "" when the
+    # turn may only search once, so Thinking is not asked for a plan nobody uses.
+    # Imported here: this plugin is loaded while DigiM_Tool is still importing.
+    import DigiM_Tool as dmt
+    _plan_prompt = getattr(dmt, "web_search_plan_prompt", None)
+    plan_text, plan_keys = (_plan_prompt(int(add_info.get("WebSearchMax") or 1))
+                            if _plan_prompt else ("", ""))
     prompt_template = (
         prompt_template
         .replace("{PreviousThinking}", previous_thinking)
         .replace("{WebSearchPreview}", web_search_preview)
+        .replace("{WebSearchPlan}", plan_text)
+        .replace("{WebSearchPlanKeys}", plan_keys)
     )
 
     context = ""

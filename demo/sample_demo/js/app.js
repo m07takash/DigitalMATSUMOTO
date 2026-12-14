@@ -206,6 +206,8 @@
       const el = $("#flag-" + flagOf[k]);
       if (el && k in d) el.checked = !!d[k];
     }
+    if (r && r.web_search) $("#chat-web-search-max").max = r.web_search.max_queries_limit || 1;
+    $("#chat-web-search-max").value = d.WEB_SEARCH_MAX_QUERIES || 1;
     $("#chat-persona-mode").value = d.PERSONAS_MODE || "INDEPENDENT";
     $("#chat-discussion-rounds").value = d.DISCUSSION_MAX_ROUNDS || 2;
     $("#chat-discussion-tokens").value = d.DISCUSSION_MAX_TOKENS || 0;
@@ -336,6 +338,7 @@
     if (body.thinking_mode) {
       body.thinking_targets = checkedValues("#chat-thinking-box");
       body.max_thinking_turns = Number($("#chat-max-thinking-turns").value || 1);
+      body.web_search_max_queries = Number($("#chat-web-search-max").value || 1);
     }
     const books = checkedValues("#chat-books");
     if (books.length) body.books = books;

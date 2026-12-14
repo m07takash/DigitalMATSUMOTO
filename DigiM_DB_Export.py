@@ -518,7 +518,8 @@ def parse_steps(session_id: str, memory: dict, from_seq: int = 0) -> tuple[list[
                         duration=th.get("duration_sec"), prompt_tokens=th.get("prompt_token"),
                         response_tokens=th.get("response_token"),
                         detail={k: res.get(k) for k in ("habit", "books", "tools", "web_search",
-                                                        "rag_query_gene", "sufficient") if k in res})
+                                                        "web_search_scope", "rag_query_gene",
+                                                        "sufficient") if k in res})
 
             def skills(bucket, default_phase):
                 if not isinstance(bucket, dict):
@@ -536,12 +537,15 @@ def parse_steps(session_id: str, memory: dict, from_seq: int = 0) -> tuple[list[
                     chars_out = c.get("chars_out")
                     if chars_out is None and isinstance(c.get("raw"), str):
                         chars_out = len(c["raw"])
+                    # A web search split by theme: how many searches it ran.
+                    _plan = c.get("plan") if isinstance(c.get("plan"), dict) else {}
+                    searches = len(_plan.get("searches") or []) or None
                     add("skill", name, phase=_skill_phase(c.get("phase"), default_phase), model=c.get("model"),
                         duration=c.get("duration_sec"),
                         prompt_tokens=c.get("prompt_token"), response_tokens=c.get("response_token"),
                         status=status, detail={k: v for k, v in (
                             ("merge", c.get("merge")), ("chars_in", c.get("chars_in")),
-                            ("chars_out", chars_out)) if v not in (None, "")})
+                            ("chars_out", chars_out), ("searches", searches)) if v not in (None, "")})
 
             skills(prompt.get("skills"), "BEFORE")
 
@@ -567,7 +571,9 @@ def parse_steps(session_id: str, memory: dict, from_seq: int = 0) -> tuple[list[
                 add("web_search", ws.get("engine"), model=ws.get("model"), duration=ws.get("duration_sec"),
                     status="skipped" if skipped else "ok",
                     detail={"urls": len(ws.get("urls") or []),
-                            "chars_out": len(ws.get("web_context") or "")})
+                            "chars_out": len(ws.get("web_context") or ""),
+                            **({"searches": len(ws["plan"].get("searches") or [])}
+                               if isinstance(ws.get("plan"), dict) and ws["plan"] else {})})
 
             skills(response.get("skills"), "AFTER")
 

@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # executor showed before the master existed.
 BUILTIN = {
     "web_search_start":      ("Starting web search", ()),
+    "web_search_multi":      ("Searching the web ({count} searches in parallel)", ("count",)),
     "rag_query_gene_start":  ("Starting RAG search-query generation", ()),
     "rag_start":             ("Starting RAG", ()),
     "llm_running":           ("Running LLM", ()),

@@ -449,7 +449,7 @@
     {
       "id": "8-4",
       "title": "エージェントの設定",
-      "timestamp": "2026-12-13",
+      "timestamp": "2026-12-14",
       "summary": "`user/common/agent/` 配下にエージェント定義JSONを配置します。`agent_10Sample.json` をコピーしてカスタマイズするのが推奨です。",
       "tags": [
         "Name",
@@ -481,8 +481,8 @@
     {
       "id": "8-6",
       "title": "Web検索の設定",
-      "timestamp": "2026-12-13",
-      "summary": "Web検索の有効化（Skills の BEFORE で WebSearch を選ぶ）、検索エージェントに意見を求めず事実だけを集めさせる指示、出典（サイト名と日付）付きの注入ルール、検索文とシチュエーション、送信前ガードレール、対応エンジンと setting.yaml。",
+      "timestamp": "2026-12-14",
+      "summary": "Web検索の有効化（Skills の BEFORE で WebSearch を選ぶ）、検索エージェントに意見を求めず事実だけを集めさせる指示、出典（サイト名と日付）付きの注入ルール、検索文とシチュエーション、広い質問を全体1本＋テーマ別の並列検索に分ける仕組み（WEB_SEARCH_MAX_QUERIES）、送信前ガードレール、対応エンジンと setting.yaml。",
       "tags": [
         "Web",
         "WEB",
@@ -1068,7 +1068,7 @@
     {
       "id": "15-2",
       "title": "POST /run — メッセージ送信",
-      "timestamp": "2026-12-13",
+      "timestamp": "2026-12-14",
       "summary": "1回の HTTP リクエストで LLM 実行が完結し、応答を直接返します。同一 `session_id` を指定すれば会話が継続されます。",
       "tags": [
         "POST",

@@ -9,6 +9,7 @@ call sites in DigiM_Execute keep passing `engine=` explicitly via
 via args.engine on the JSON tool_call.
 """
 import os
+import re
 
 import requests
 from dotenv import load_dotenv
@@ -430,6 +431,222 @@ def _websearch_dispatch(service_info, user_info, session_id, session_name,
         engine = (add_info or {}).get("engine", "Perplexity")
     return WebSearch(service_info, user_info, session_id, session_name,
                      agent_file, input, import_contents, add_info, engine=engine)
+
+
+# ----- breadth: one overview search plus themed searches --------------------
+# One search answers a pointed question well, but a broad one ("how do you
+# rate X's term?") comes back covering only the best-known areas. Thinking
+# decides the breadth and the themes; a broad question then runs an overview
+# search and one search per theme, in parallel, so the wait stays that of the
+# slowest single search.
+WEB_SEARCH_MAX_QUERIES_LIMIT = 6
+_DEFAULT_MAX_QUERIES = 4
+_DEFAULT_ASPECT_CHARS = 1200
+OVERVIEW_ASPECT = "全体像と直近の動き"
+# A theme holds at most this many candidates; more and one search covers
+# some of them only in passing.
+_CANDIDATES_PER_THEME = 3
+
+_PLAN_PROMPT_DEFAULT = """4-b. web_search_scope / web_search_axis / web_search_candidates / web_search_aspects: 検索する場合（web_search を true にする、または tools に WebSearch 系の SKILL を入れる場合）は、検索の広さと切り口を決めてください。
+   - web_search_scope: 答えが特定の事実・数値・出来事・定義に絞られる質問（「〜はいつ」「最新の〜は」「〜とは」「〜の発表内容」など）は "focused"。対象の活動・影響・論点の全体を見ないと答えられない質問（「〜を評価して」「〜の取り組み」「〜の全体像」「〜の動向」「〜と〜の比較」「〜の是非」など）は "broad"。検索しない場合も "focused"。
+   - "focused" のときは web_search_query だけを使います。web_search_axis は空文字、web_search_candidates と web_search_aspects は空配列にしてください。
+   - "broad" のときは、次の順に決めてください。
+     (a) web_search_axis: 切る軸を1つだけ選ぶ（軸を混ぜると切り口が重なる）。人物・組織・政権の実績や評価（「〜をどう評価する？」「〜の取り組み」）→ その人・組織の担当範囲（政策分野・事業領域）／業界・技術の動向 → 技術・市場・規制・主要プレイヤー／比較 → 比較の観点／ある施策を進めるべきかの是非（「〜すべき？」）→ 立場ごとの根拠と実際のデータ／経緯 → 時期。
+     (b) web_search_candidates: その軸で対象の範囲に入るものを、有名かどうかに関係なく全部書き出す。数は対象の広さで決まる（狭い対象なら2〜3個、広い対象でも{MaxCandidates}個まで。超えるなら粒度を上げてまとめる）。数を増やすために細かく割らない。
+     (c) web_search_aspects の1つ目は必ず {"aspect": "全体像と直近の動き", "covers": [], "query": "..."} にする。対象全体の主な出来事・直近の動き・全体としての評価を広く集める枠で、候補に挙がっていない新しい出来事もここで拾う。
+     (d) 2つ目以降に、候補をまとめた切り口を最大{MaxThemes}個並べる（{"aspect": "切り口名", "covers": ["含めた候補"], "query": "..."}）。候補は落とさず、どれかの切り口の covers に入れる。1つの切り口に入れる候補は{PerTheme}個まで。切り口どうしの大きさをそろえ、それぞれ1回の検索で調べられるまとまりにする。切り口の数は候補の数で決まり、枠を埋めるための切り口は作らない。
+     (e) 各切り口の query は、対象名＋切り口＋その切り口の代表的な固有名詞や制度名で作る。
+"""
+_PLAN_JSON_KEYS = (', "web_search_scope": "focused/broad", "web_search_axis": "", '
+                   '"web_search_candidates": [], "web_search_aspects": []')
+
+
+def web_search_max_queries(value=None):
+    """How many searches a broad question may fan out to (1 = always one).
+    The caller's value wins, then setting.yaml, then the built-in default."""
+    if value in (None, ""):
+        value = (dmu.read_yaml_file("setting.yaml") or {}).get(
+            "WEB_SEARCH_MAX_QUERIES", _DEFAULT_MAX_QUERIES)
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = _DEFAULT_MAX_QUERIES
+    return max(1, min(n, WEB_SEARCH_MAX_QUERIES_LIMIT))
+
+
+def _aspect_chars():
+    try:
+        n = int((dmu.read_yaml_file("setting.yaml") or {}).get(
+            "WEB_SEARCH_ASPECT_CHARS", _DEFAULT_ASPECT_CHARS))
+    except (TypeError, ValueError):
+        n = _DEFAULT_ASPECT_CHARS
+    return max(200, n)
+
+
+def web_search_plan_prompt(max_queries):
+    """(instruction, extra JSON keys) Thinking needs to plan the searches, or
+    two empty strings when the turn may only search once — asking for themes
+    that are never searched would only cost Thinking tokens."""
+    if max_queries <= 1:
+        return "", ""
+    try:
+        import DigiM_MstStore as dmms
+        text = (dmms.load("prompt_templates", {}) or {}).get("PROMPT_TEMPLATE", {}).get("Web Search Plan", "")
+    except Exception:
+        text = ""
+    themes = max_queries - 1
+    text = (text or _PLAN_PROMPT_DEFAULT)
+    text = (text.replace("{MaxThemes}", str(themes))
+                .replace("{MaxCandidates}", str(themes * _CANDIDATES_PER_THEME))
+                .replace("{PerTheme}", str(_CANDIDATES_PER_THEME)))
+    return text, _PLAN_JSON_KEYS
+
+
+def _as_str_list(value):
+    if isinstance(value, str):
+        value = [value]
+    return [str(v).strip() for v in (value or []) if str(v).strip()]
+
+
+def plan_web_search(query, thinking_result=None, digest_text="", situation_prompt="",
+                    situation_support="", max_queries=1):
+    """The searches this turn runs: [{"aspect", "covers", "query", "text"}].
+
+    A single entry is exactly the search the turn ran before themes existed
+    (same text, so the preview cache and saved logs compare as before). A
+    broad question gets the overview first, then up to max_queries-1 themes.
+    """
+    tr = thinking_result if isinstance(thinking_result, dict) else {}
+    tq = str(tr.get("web_search_query") or "")
+    single = [{"aspect": "", "covers": [], "query": tq,
+               "text": build_web_search_text(query, tq, digest_text, situation_prompt, situation_support)}]
+    if max_queries <= 1 or str(tr.get("web_search_scope") or "").strip().lower() != "broad":
+        return single
+    aspects = []
+    for a in tr.get("web_search_aspects") or []:
+        if isinstance(a, dict) and str(a.get("query") or "").strip():
+            aspects.append({"aspect": str(a.get("aspect") or "").strip(),
+                            "covers": _as_str_list(a.get("covers")),
+                            "query": str(a["query"]).strip()})
+    def _is_overview(a):
+        return not a["covers"] or a["aspect"] == OVERVIEW_ASPECT
+    themes = [a for a in aspects if not _is_overview(a)]
+    if not themes:
+        return single
+    overview = next((a for a in aspects if _is_overview(a)), None) or {
+        "aspect": OVERVIEW_ASPECT, "covers": [], "query": tq or query}
+    overview.update(aspect=overview["aspect"] or OVERVIEW_ASPECT, covers=[])
+    plan = []
+    for a in [overview] + themes[:max_queries - 1]:
+        plan.append(dict(a, text=build_web_search_text(
+            query, _aspect_request(a), digest_text, situation_prompt, situation_support)))
+    return plan
+
+
+def _aspect_request(aspect):
+    if aspect["covers"]:
+        ask = (aspect["query"] + "\n\nこの検索で調べる項目（項目ごとに事実を集め、どの項目も落とさない）:\n"
+               + "\n".join(f"- {c}" for c in aspect["covers"]))
+    else:
+        # Recent events first: an overview that runs long is cut from the end,
+        # and catching what Thinking's knowledge lacks is this search's job.
+        ask = (aspect["query"] + "\n\nこの検索では、対象全体を広く集める。まず直近（この1年ほど）の主な動きを書き、"
+               "次に全体としての評価や主な出来事を書く。個々の分野の細部は別の検索で集めるので、ここでは深入りしない。")
+    return ask + f"\n\n{_aspect_chars()}字以内にまとめる。"
+
+
+def plan_search_text(plan):
+    """What the turn logs and caches as its search text. One search keeps the
+    text it always had; several are joined under their theme names."""
+    if len(plan) == 1:
+        return plan[0]["text"]
+    return "\n\n".join(f"===== [{i}/{len(plan)}] {p['aspect']} =====\n{p['text']}"
+                       for i, p in enumerate(plan, 1))
+
+
+def plan_log(plan, thinking_result=None):
+    """How the searches were cut, for Detail Information. Empty for a single
+    search. `uncovered` lists candidates no theme searched for — Thinking
+    dropped them, or the cap cut their theme."""
+    if len(plan) <= 1:
+        return {}
+    tr = thinking_result if isinstance(thinking_result, dict) else {}
+    candidates = _as_str_list(tr.get("web_search_candidates"))
+    covered = {c for p in plan for c in p["covers"]}
+    return {"axis": str(tr.get("web_search_axis") or ""),
+            "candidates": candidates,
+            "uncovered": [c for c in candidates if c not in covered],
+            "searches": [{"aspect": p["aspect"], "covers": p["covers"], "query": p["query"]} for p in plan]}
+
+
+_SKILL_FUNCS = {f.__name__: f for f in WEB_SEARCH_ENGINES.values()}
+_CITE_RE = re.compile(r"\[(\d{1,3})\]")
+
+
+def _clip(text, limit):
+    # The length is asked for in the search text; this only stops an engine
+    # that ignores it from crowding out the other themes.
+    hard = int(limit * 1.5)
+    if len(text) <= hard:
+        return text
+    cut = text.rfind("\n", 0, hard)
+    return text[:cut if cut > limit // 2 else hard].rstrip() + "\n…"
+
+
+def run_web_search_plan(service_info, user_info, session_id, session_name, agent_file,
+                        plan, engine=None, skill="WebSearch"):
+    """Run a multi-search plan in parallel and merge it into one result.
+
+    Returns (text, urls, searches). Each theme's text goes under its own
+    heading; its numbered citations are renumbered into the merged URL list
+    so [n] still points at the right source. A failed search leaves its theme
+    out and is reported in `searches` instead of failing the turn.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    func = _SKILL_FUNCS.get(skill)
+
+    def _one(p):
+        t0 = time.perf_counter()
+        try:
+            if func:
+                _, _, txt, urls = func(service_info, user_info, session_id, session_name,
+                                       agent_file, p["text"], [], {})
+            else:
+                _, _, txt, urls = WebSearch(service_info, user_info, session_id, session_name,
+                                            agent_file, p["text"], [], {},
+                                            engine=engine or "Perplexity")
+            err = ""
+        except Exception as e:
+            txt, urls, err = "", [], f"{type(e).__name__}: {e}"
+        return str(txt or ""), list(urls or []), round(time.perf_counter() - t0, 2), err
+
+    with ThreadPoolExecutor(max_workers=len(plan)) as ex:
+        results = list(ex.map(_one, plan))
+
+    limit = _aspect_chars()
+    parts, merged, index_of, searches = [], [], {}, []
+    for p, (txt, urls, dur, err) in zip(plan, results):
+        local = {}
+        for j, u in enumerate(urls, 1):
+            key = (u.get("url") if isinstance(u, dict) else str(u)) or f"#{len(merged)}"
+            if key not in index_of:
+                merged.append(u)
+                index_of[key] = len(merged)
+            local[j] = index_of[key]
+        # A number outside this search's own list would point at another
+        # search's source once merged, so it is dropped rather than kept.
+        body = _CITE_RE.sub(lambda m: f"[{local[int(m[1])]}]" if int(m[1]) in local else "",
+                            txt.strip())
+        body = _clip(body, limit)
+        if body:
+            # 【】 rather than a Markdown heading: the engines write their own.
+            head = p["aspect"] + (f"（{'／'.join(p['covers'])}）" if p["covers"] else "")
+            parts.append(f"【{head}】\n{body}")
+        searches.append({"aspect": p["aspect"], "covers": p["covers"], "query": p["query"],
+                         "chars": len(txt), "urls": len(urls), "duration_sec": dur, "error": err})
+    return "\n\n".join(parts), merged, searches
 
 
 # ----- registrations --------------------------------------------------------

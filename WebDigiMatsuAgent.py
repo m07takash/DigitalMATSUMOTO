@@ -512,6 +512,22 @@ def _agent_default_time_mode(agent_data, fallback=None):
     return fallback if fallback in _TIME_MODES else "Real Date"
 
 
+def _ws_max_queries(value=None):
+    """Searches a broad question may fan out to, from the web_search plugin;
+    one search if the plugin did not load this run."""
+    try:
+        return dmt.web_search_max_queries(value)
+    except AttributeError:
+        return 1
+
+
+def _ws_max_queries_limit():
+    try:
+        return int(dmt.WEB_SEARCH_MAX_QUERIES_LIMIT)
+    except (AttributeError, TypeError, ValueError):
+        return 1
+
+
 def _apply_agent_execution_defaults(agent_data):
     """Resolve Conversation Settings execution toggles from the agent JSON's
     optional top-level `EXECUTION_DEFAULTS` block. Applied on top of the
@@ -523,7 +539,7 @@ def _apply_agent_execution_defaults(agent_data):
       Booleans — STREAM_MODE, MEMORY_USE, MEMORY_SAVE, SAVE_DIGEST,
                  PRIVATE_MODE, MAGIC_WORD_USE, RAG_QUERY_GENE, META_SEARCH,
                  WEB_SEARCH_GUARDRAIL
-      Int      — MAX_PERSONAS (clamped 1..20)
+      Int      — MAX_PERSONAS (clamped 1..20), WEB_SEARCH_MAX_QUERIES (1..6)
       String   — WEB_SEARCH_ENGINE, TIME_MODE ("Real Date"/"Custom Date"/"No Date")
 
     Called on login, on every agent switch, and on session load.
@@ -568,6 +584,8 @@ def _apply_agent_execution_defaults(agent_data):
         except (TypeError, ValueError):
             _mp = 3
         st.session_state.max_personas = max(1, min(_mp, 20))
+    if "WEB_SEARCH_MAX_QUERIES" in e:
+        st.session_state.web_search_max_queries = _ws_max_queries(e["WEB_SEARCH_MAX_QUERIES"])
     if "WEB_SEARCH_ENGINE" in e and e["WEB_SEARCH_ENGINE"] is not None:
         st.session_state.web_search_engine = str(e["WEB_SEARCH_ENGINE"])
     # The radio recomputes the shown value every render, so seeding
@@ -870,6 +888,7 @@ def _render_llm_input_tab(v2: dict):
                 _sk_label = f"{_sk_phase}/{_sk_merge}" if _sk_merge else _sk_phase
                 _parts.append(f"--- SKILL:{_skill_name} ({_sk_label}) ---\n{_sk_text}")
         st.code("\n\n".join(_parts) or "(empty)", language=None)
+        _render_web_search_plans(_web, _skills_ctx)
 
     # ---- 4. Situation ----
     _sit = _q.get("situation") or {}
@@ -896,6 +915,43 @@ def _render_llm_input_tab(v2: dict):
             f'font-family: monospace; font-size: 0.9em; margin: 0;">{_esc}</pre>',
             unsafe_allow_html=True,
         )
+
+
+def _render_web_search_plans(web_log, skills_ctx):
+    """How a broad question's web search was split: the overview and theme
+    searches Thinking planned, with what each one returned."""
+    plans = []
+    if isinstance(web_log, dict) and isinstance(web_log.get("plan"), dict) and web_log["plan"]:
+        plans.append(("Web Search", web_log["plan"]))
+    for _name, _log in (skills_ctx.items() if isinstance(skills_ctx, dict) else []):
+        if isinstance(_log, dict) and isinstance(_log.get("plan"), dict) and _log["plan"]:
+            plans.append((f"SKILL:{_name}", _log["plan"]))
+    for _label, _plan in plans:
+        _searches = [s for s in (_plan.get("searches") or []) if isinstance(s, dict)]
+        _lines = []
+        if _plan.get("axis"):
+            _lines.append(f"Axis: {_plan['axis']}")
+        if _plan.get("candidates"):
+            _lines.append("Candidates: " + " / ".join(map(str, _plan["candidates"])))
+        _lines.append(f"Searches ({len(_searches)}, in parallel):")
+        for _i, _s in enumerate(_searches, 1):
+            _covers = f" [{' / '.join(map(str, _s.get('covers') or []))}]" if _s.get("covers") else ""
+            _stats = []
+            if _s.get("chars") is not None:
+                _stats.append(f"{_s['chars']:,} chars")
+            if _s.get("urls") is not None:
+                _stats.append(f"{_s['urls']} URLs")
+            if _s.get("duration_sec") is not None:
+                _stats.append(f"{_s['duration_sec']}s")
+            _err = f"  ERROR: {_s['error']}" if _s.get("error") else ""
+            _lines.append(f"  {_i}. {_s.get('aspect', '')}{_covers}"
+                          + (f" — {', '.join(_stats)}" if _stats else "") + _err)
+            if _s.get("query"):
+                _lines.append(f"     query: {_s['query']}")
+        if _plan.get("uncovered"):
+            _lines.append("Not searched: " + " / ".join(map(str, _plan["uncovered"])))
+        st.markdown(f"**Web search plan ({_label})**")
+        st.code("\n".join(_lines), language=None)
 
 
 def _render_token_usage_tab(v2: dict):
@@ -1495,6 +1551,8 @@ def initialize_session_states():
         st.session_state.overwrite_flg_rag = False
     if 'web_search' not in st.session_state:
         st.session_state.web_search = False
+    if 'web_search_max_queries' not in st.session_state:
+        st.session_state.web_search_max_queries = _ws_max_queries()
     if 'web_search_guardrail' not in st.session_state:
         st.session_state.web_search_guardrail = True
     if 'cite_knowledge' not in st.session_state:
@@ -13037,6 +13095,20 @@ f"nodes {_missed_n_main} / edges {_missed_e_main}."
                                 label_visibility="collapsed",
                                 help="Backend used by the generic WebSearch skill and by Thinking Mode's internal search.",
                             )
+                        # Only Thinking splits a broad question into themes;
+                        # without it every turn searches once.
+                        st.session_state.web_search_max_queries = int(st.number_input(
+                            "Max searches (broad questions)",
+                            min_value=1, max_value=max(1, _ws_max_queries_limit()),
+                            value=min(max(1, int(st.session_state.get("web_search_max_queries") or 1)),
+                                      max(1, _ws_max_queries_limit())),
+                            step=1,
+                            disabled=not st.session_state.thinking_mode,
+                            help="With Thinking Mode on, a broad question (an evaluation, an overview, a trend, "
+                                 "a comparison) runs one overview search plus searches by theme, in parallel, "
+                                 "up to this many in total. A pointed question always runs one search. "
+                                 "1 = always one search.",
+                        ))
                         st.session_state.web_search_guardrail = st.checkbox(
                             "Web Search Guardrail",
                             value=st.session_state.get("web_search_guardrail", True),
@@ -14302,6 +14374,7 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                     "WEB_SEARCH":        st.session_state.web_search,
                     "WEB_SEARCH_ENGINE": st.session_state.get("web_search_engine", ""),
                     "WEB_SEARCH_GUARDRAIL": st.session_state.get("web_search_guardrail", True),
+                    "WEB_SEARCH_MAX_QUERIES": st.session_state.get("web_search_max_queries"),
                     "CITE_KNOWLEDGE":    st.session_state.cite_knowledge,
                     "DIAGRAM_MODE":      st.session_state.diagram_mode,
                     "EMPHASIS_MODE":     st.session_state.emphasis_mode,
@@ -14782,6 +14855,7 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
             execution["WEB_SEARCH"] = st.session_state.web_search
             execution["WEB_SEARCH_ENGINE"] = st.session_state.get("web_search_engine", "")
             execution["WEB_SEARCH_GUARDRAIL"] = st.session_state.get("web_search_guardrail", True)
+            execution["WEB_SEARCH_MAX_QUERIES"] = st.session_state.get("web_search_max_queries")
             # INSERT_CITATIONS not set explicitly — defaults to True in
             # DigiM_Execute._parse_execution_settings, so the citation injector
             # fires automatically whenever there are citable sources.

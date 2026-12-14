@@ -97,6 +97,10 @@ class InputData(BaseModel):
     # an instruction telling the LLM to treat them as reference material
     # only. Turn OFF to pass the raw snippet through unwrapped.
     web_search_guardrail: Optional[bool] = None
+    # Searches a broad question may fan out to with Thinking on (an overview
+    # plus searches by theme, run in parallel). 1 = always one search; the
+    # default comes from the agent's EXECUTION_DEFAULTS, then setting.yaml.
+    web_search_max_queries: Optional[int] = None
     private_mode: Optional[bool] = None
     thinking_mode: Optional[bool] = None
     # Multi-turn Thinking upper bound (1-5). Only relevant when
@@ -721,11 +725,20 @@ def _web_search_engines():
     return _allowed, (_default if _default in _allowed else _allowed[0])
 
 
+def _web_search_max_queries(value=None):
+    # One search if the web_search plugin did not load.
+    try:
+        return dmt.web_search_max_queries(value)
+    except AttributeError:
+        return 1
+
+
 def _api_execution_defaults() -> dict:
     # A fixed "OpenAI" here ignored setting.yaml, so an API turn searched with
     # an engine the deployment had switched off (and differently from the WebUI).
     out = dict(_API_EXECUTION_DEFAULTS)
     out["WEB_SEARCH_ENGINE"] = _web_search_engines()[1]
+    out["WEB_SEARCH_MAX_QUERIES"] = _web_search_max_queries()
     return out
 
 _EXECUTION_DEFAULT_KEYS = ("STREAM_MODE", "MEMORY_USE", "MEMORY_SAVE", "SAVE_DIGEST",
@@ -745,6 +758,8 @@ def _agent_execution_defaults(agent_file: str) -> dict:
             pass
     if isinstance(e.get("WEB_SEARCH_ENGINE"), str) and e["WEB_SEARCH_ENGINE"]:
         out["WEB_SEARCH_ENGINE"] = e["WEB_SEARCH_ENGINE"]
+    if "WEB_SEARCH_MAX_QUERIES" in e:
+        out["WEB_SEARCH_MAX_QUERIES"] = _web_search_max_queries(e["WEB_SEARCH_MAX_QUERIES"])
     if str(e.get("PERSONAS_MODE") or "").upper() in dme.PERSONAS_MODES:
         out["PERSONAS_MODE"] = str(e["PERSONAS_MODE"]).upper()
     for k, cast in (("DISCUSSION_MAX_ROUNDS", int), ("DISCUSSION_MAX_TOKENS", int),
@@ -807,6 +822,7 @@ def _build_execution_dict(data: InputData, agent_file: str = "") -> tuple:
         "WEB_SEARCH": data.web_search,
         "WEB_SEARCH_ENGINE": data.web_search_engine,
         "WEB_SEARCH_GUARDRAIL": data.web_search_guardrail,
+        "WEB_SEARCH_MAX_QUERIES": data.web_search_max_queries,
         "PRIVATE_MODE": data.private_mode,
         "THINKING_MODE": data.thinking_mode,
         "INSERT_CITATIONS": data.insert_citations,
@@ -837,6 +853,8 @@ def _build_execution_dict(data: InputData, agent_file: str = "") -> tuple:
     _allowed_ws, _default_ws = _web_search_engines()
     if execution.get("WEB_SEARCH_ENGINE") not in _allowed_ws:
         execution["WEB_SEARCH_ENGINE"] = _default_ws
+    # Same clamp as the WebUI, for a value from data.execution too.
+    execution["WEB_SEARCH_MAX_QUERIES"] = _web_search_max_queries(execution.get("WEB_SEARCH_MAX_QUERIES"))
 
     # User memory enable/disable (Execute reads execution["USER_MEMORY_LAYERS"]
     # as top priority; if unset, falls back to users.json / USER_MEMORY_DEFAULT_LAYERS)
@@ -1861,6 +1879,7 @@ def get_chat_options(agent_file: str):
         "execution_defaults": defaults,
         "personality": {k: v for k, v in pers.items() if isinstance(v, (str, int, float, bool)) or k == "BIG5"},
         "feedback_active": (agent_data.get("FEEDBACK") or {}).get("ACTIVE") == "Y",
+        "web_search": {"max_queries_limit": int(getattr(dmt, "WEB_SEARCH_MAX_QUERIES_LIMIT", 1))},
         "persona_modes": {"modes": list(dme.PERSONAS_MODES),
                           "max_rounds_limit": dme.DISCUSSION_MAX_ROUNDS_LIMIT,
                           "max_remarks_limit": dme.FREE_TALK_MAX_REMARKS_LIMIT,
