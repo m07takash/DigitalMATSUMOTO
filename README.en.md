@@ -1593,6 +1593,7 @@ The model with the key name specified in `DEFAULT` is used. It can also be switc
 | **Azure AI Foundry** | `generate_response_T_azure_foundry` | **Claude / Gemini / Llama etc.** deployed on Foundry (deployment name in `MODEL`) |
 | **Amazon Bedrock** | `generate_response_T_bedrock_openai` | **OpenAI GPT** models on Bedrock (Responses API). `MODEL` is an inference profile or a model id |
 | **Amazon Bedrock (ChatCompletions)** | `generate_response_T_bedrock_openai_chatcompletion` | **GPT OSS** on Bedrock (which has no Responses API on bedrock-runtime) |
+| **OpenAI-compatible API** | `generate_response_T_openai_compatible` | Another provider's API that takes OpenAI chat completions (**Sakana AI Fugu**, for example). The endpoint goes in `BASE_URL`, the key's env var name in `API_KEY_ENV` |
 
 **Using Azure AI Foundry (running Claude / Gemini on Azure)**
 
@@ -1624,6 +1625,35 @@ Foundry exposes OpenAI-compatible chat completions at `<endpoint>/models`, so **
 > - Use `TOKENIZER: "tiktoken"`. `"gemini"` asks Google directly for a token count and cannot resolve a Foundry deployment name.
 > - Image input is sent as a multimodal array only when an image is actually attached — text-only models reject that shape otherwise.
 > - Streaming behaviour varies by model; set `EXECUTION_DEFAULTS.STREAM_MODE` to `false` if a model misbehaves.
+
+**Using an OpenAI-compatible API (Sakana AI Fugu and the like)**
+
+Any API that takes OpenAI chat completions works through `generate_response_T_openai_compatible`. The endpoint and the key are written per engine, so adding a provider needs no code change.
+
+```env
+SAKANA_API_KEY="<API key>"
+```
+
+```json
+"Fugu-Max-v2": {
+    "NAME": "Fugu-Max-v2",
+    "FUNC_NAME": "generate_response_T_openai_compatible",
+    "MODEL": "fugu-max-v2.0",
+    "BASE_URL": "https://api.sakana.ai/v1",
+    "API_KEY_ENV": "SAKANA_API_KEY",
+    "PARAMETER": {},
+    "TOKENIZER": "tiktoken",
+    "MEMORY": {"limit": 10000, "role": "both", "priority": "latest", "similarity_logic": "cosine", "digest": "Y"},
+    "ACTIVE": true
+}
+```
+
+- `BASE_URL` (required): the API's base URL; requests go to `/chat/completions` under it.
+- `API_KEY_ENV`: the `system.env` entry holding the key (default `OPENAI_API_KEY`). While the process has no key, it is read again from `system.env` on every call, so a key added later works without a restart. An empty value or a placeholder such as `<APIKey>` fails with a not-set error.
+- `TIMEOUT` (optional): seconds. `PARAMETER` is passed to the request as is.
+- Images are sent as a multimodal array only when one is attached (as with Foundry).
+
+> Sakana AI's Fugu answers by combining several models behind one model name, so expect its latency and token counts to vary more than a single model's. It is not offered in the EU/EEA. Check the model name to put in `MODEL` in Sakana AI's console.
 
 **Using Azure OpenAI Service**
 

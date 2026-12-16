@@ -1607,6 +1607,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/{DATA_NAME} --use-llm --embe
 | **Azure AI Foundry** | `generate_response_T_azure_foundry` | Foundry 上の **Claude / Gemini / Llama 等**のデプロイ（`MODEL`にデプロイ名を指定） |
 | **Amazon Bedrock** | `generate_response_T_bedrock_openai` | Bedrock 上の **OpenAI GPT** モデル（Responses API）。`MODEL` は推論プロファイル or モデルID |
 | **Amazon Bedrock (ChatCompletions)** | `generate_response_T_bedrock_openai_chatcompletion` | Bedrock 上の **GPT OSS**（bedrock-runtime では Responses 非対応のため） |
+| **OpenAI 互換 API** | `generate_response_T_openai_compatible` | OpenAI の Chat Completions と同じ形で呼べる他社の API（**Sakana AI の Fugu** など）。接続先は `BASE_URL`、キーは `API_KEY_ENV` に書いた環境変数名で指定 |
 
 **Azure AI Foundry の利用（Claude / Gemini 等を Azure 上で動かす）**
 
@@ -1638,6 +1639,35 @@ Foundry は OpenAI 互換の chat completions を `<endpoint>/models` で提供�
 > - `TOKENIZER` は `tiktoken` を指定してください。`gemini` を指定すると Google へ直接トークン数を問い合わせるため、Foundry のデプロイ名では解決できません。
 > - 画像入力は、テキスト専用モデルが multimodal 形式を拒否するため、添付があるときだけ配列形式で送る実装になっています。
 > - ストリーミングはモデルによって挙動が異なる場合があります。うまくいかない場合は `EXECUTION_DEFAULTS.STREAM_MODE` を `false` にしてください。
+
+**OpenAI 互換 API の利用（Sakana AI の Fugu など）**
+
+OpenAI の Chat Completions と同じ形で呼べる API は、`generate_response_T_openai_compatible` で使えます。接続先とキーはエンジンごとに書くので、提供元を足すときにコードの変更はいりません。
+
+```env
+SAKANA_API_KEY="<API key>"
+```
+
+```json
+"Fugu-Max-v2": {
+    "NAME": "Fugu-Max-v2",
+    "FUNC_NAME": "generate_response_T_openai_compatible",
+    "MODEL": "fugu-max-v2.0",
+    "BASE_URL": "https://api.sakana.ai/v1",
+    "API_KEY_ENV": "SAKANA_API_KEY",
+    "PARAMETER": {},
+    "TOKENIZER": "tiktoken",
+    "MEMORY": {"limit": 10000, "role": "both", "priority": "latest", "similarity_logic": "cosine", "digest": "Y"},
+    "ACTIVE": true
+}
+```
+
+- `BASE_URL`（必須）: API のベース URL。ここに `/chat/completions` を付けて呼びます。
+- `API_KEY_ENV`: キーを書いた `system.env` の項目名（省略時は `OPENAI_API_KEY`）。キーは、プロセスに無ければ呼び出しのたびに `system.env` から読み直すので、あとから書いたキーも再起動なしで使えます。空や `<APIKey>` のような仮の値のままなら、未設定のエラーになります。
+- `TIMEOUT`（任意）: 秒数。`PARAMETER` はそのままリクエストに渡ります。
+- 画像は、添付があるときだけ配列形式で送ります（Foundry と同じ）。
+
+> Sakana AI の Fugu は、複数のモデルを裏で組み合わせて答えるモデルです。応答時間とトークン数は普通のモデルより揺れやすいと考えてください。EU/EEA では提供されていません。`MODEL` に渡すモデル名は Sakana AI のコンソールで確認してください。
 
 **Azure OpenAI Service の利用**
 

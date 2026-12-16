@@ -3191,6 +3191,9 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
     # Phase 6: if the practice has chain.PERSONAS, delegate to the chain-level parallelism inside Practice.
     # (MultiPersona does not loop over the whole practice; pass in_personas to Practice instead.)
     # Magic-word-triggered habits' practices can also have chain.PERSONAS, so we scan every habit's practice.
+    # Only the detection is guarded: an error inside the chain-level run must
+    # surface, not fall through and run every persona's whole practice again.
+    has_chain_personas = False
     try:
         agent_for_inspect = dma.DigiM_Agent(in_agent_file)
         # Determine the habit actually triggered by the magic word and check it first
@@ -3206,7 +3209,6 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
             if h_key not in candidate_habits:
                 candidate_habits.append(h_key)
 
-        has_chain_personas = False
         for h_key in candidate_habits:
             habit_practice_file = (agent_for_inspect.agent.get("HABIT", {})
                                    .get(h_key, {}).get("PRACTICE"))
@@ -3219,18 +3221,18 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
             if practice_data and any(c.get("PERSONAS") for c in practice_data.get("CHAINS", [])):
                 has_chain_personas = True
                 break
-
-        if has_chain_personas:
-            yield from DigiMatsuExecute_Practice(
-                service_info, user_info, session_id, session_name,
-                in_agent_file, user_query, in_contents, in_situation,
-                in_overwrite_items, in_add_knowledge, in_execution,
-                in_persona=None, in_rag_query_text=in_rag_query_text,
-                in_personas=in_personas, in_org=in_org,
-            )
-            return
     except Exception:
         pass
+
+    if has_chain_personas:
+        yield from DigiMatsuExecute_Practice(
+            service_info, user_info, session_id, session_name,
+            in_agent_file, user_query, in_contents, in_situation,
+            in_overwrite_items, in_add_knowledge, in_execution,
+            in_persona=None, in_rag_query_text=in_rag_query_text,
+            in_personas=in_personas, in_org=in_org,
+        )
+        return
 
     # ---- 2+ personas: parallel execution ----
     max_workers_setting = system_setting_dict.get("MAX_PARALLEL_PERSONAS", 4)

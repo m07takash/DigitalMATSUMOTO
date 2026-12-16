@@ -68,6 +68,8 @@ AGENT_FILE_ALIASES = {
     "agent_80DigiMKnowledgeUsageSelector.json": "agent_78DigiMKnowledgeUsageSelector.json",
     # 8X — derivatives of 6X
     "agent_79DigiMCitationInject.json":         "agent_83DigiMCitationInject.json",
+    # RX — series
+    "agent_R3TheRound.json":                    "agent_R0TheRound.json",
 }
 
 

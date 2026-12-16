@@ -484,6 +484,71 @@ def generate_response_T_azure_foundry(query, system_prompt, model, memories=[], 
         response = completion.choices[0].message.content
         yield str(prompt), response, completion
 
+# Any provider that speaks OpenAI chat completions (Sakana AI Fugu and the
+# like): the stock OpenAI SDK with the base URL and the key swapped, both named
+# in the engine entry (BASE_URL / API_KEY_ENV), so a new provider needs no code.
+def _compat_api_key(env_name):
+    """The key named by API_KEY_ENV. Read again from system.env while the
+    process has none, so a key added after start-up works without a restart."""
+    def _usable(v):
+        v = (v or "").strip()
+        return bool(v) and not (v.startswith("<") and v.endswith(">")) and v.lower() != "api key"
+    value = os.getenv(env_name)
+    if not _usable(value) and os.path.exists("system.env"):
+        from dotenv import dotenv_values
+        value = dotenv_values("system.env").get(env_name)
+    if not _usable(value):
+        raise ValueError(f"{env_name} is not set in system.env; required for generate_response_T_openai_compatible")
+    return value.strip()
+
+
+def _get_compat_client(base_url, api_key, timeout=None):
+    key = ("openai_compatible", base_url, api_key, timeout)
+    if key not in _clients:
+        _clients[key] = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+    return _clients[key]
+
+
+def generate_response_T_openai_compatible(query, system_prompt, model, memories=[], image_paths=[], agent_tools={}, stream_mode=True):
+    base_url = str(model.get("BASE_URL") or "").strip().rstrip("/")
+    if not base_url:
+        raise ValueError(f"ENGINE {model.get('NAME', '')}: BASE_URL is required for generate_response_T_openai_compatible")
+    client = _get_compat_client(base_url, _compat_api_key(model.get("API_KEY_ENV") or "OPENAI_API_KEY"),
+                                model.get("TIMEOUT"))
+
+    system_message = [{"role": "system", "content": system_prompt}]
+
+    memory_message = []
+    for memory in memories:
+        memory_message.append({"role": memory["role"], "content": memory["text"]})
+
+    image_message = []
+    for image_path in image_paths:
+        image_base64 = dmu.encode_image_file(image_path)
+        image_message.append({"type": "image_url", "image_url": {"url": f"data:{_get_image_mime(image_path)};base64,{image_base64}"}})
+
+    # A text-only model may reject the multimodal content array, so send a
+    # plain string unless an image is actually attached.
+    user_content = ([{"type": "text", "text": query}] + image_message) if image_message else query
+    user_message = [{"role": "user", "content": user_content}]
+    prompt = _sanitize_messages(system_message + memory_message + user_message)
+
+    completion = client.chat.completions.create(
+        model=model["MODEL"],
+        **(model.get("PARAMETER") or {}),
+        messages=prompt,
+        stream=stream_mode,
+    )
+
+    if stream_mode:
+        for chunk_completion in completion:
+            if chunk_completion.choices:
+                response = chunk_completion.choices[0].delta.content
+                yield str(prompt), response, chunk_completion
+    else:
+        response = completion.choices[0].message.content
+        yield str(prompt), response, completion
+
 # Run an OpenAI model hosted on Amazon Bedrock (Responses API)
 def generate_response_T_bedrock_openai(query, system_prompt, model, memories=[], image_paths=[], agent_tools={}, stream_mode=True):
     # The closed-weight OpenAI GPT models on Bedrock serve the Responses API
