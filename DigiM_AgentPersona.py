@@ -299,6 +299,13 @@ _notion_db_cache = {}    # db_id -> (fetched_at, personas)
 _notion_body_cache = {}  # page_id -> (last_edited_time, text)
 
 
+def clear_notion_cache():
+    """Forget the persona lists read from Notion, so the next read queries the
+    database again (an icon or a column was just changed there)."""
+    with _notion_lock:
+        _notion_db_cache.clear()
+
+
 def _notion_cache_sec():
     return _safe_int(system_setting_dict.get("PERSONA_NOTION_CACHE_SEC"), 60)
 

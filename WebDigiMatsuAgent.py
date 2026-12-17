@@ -1301,10 +1301,12 @@ def _chat_avatar(setting):
     key = (setting.get("agent_file") or "", setting.get("persona_id") or "")
     cache = st.session_state.setdefault("_chat_avatar_cache", {})
     # Keyed on the agent JSON's mtime as well, so an ICON added to the agent
-    # shows on the next rerun instead of after a browser reload. A stat is cheap
-    # enough for the history loop; persona columns still need a reload.
+    # shows on the next rerun instead of after a browser reload, and on the
+    # Update icons stamp, which covers icons kept in Notion. Two stats are
+    # cheap enough for the history loop.
     try:
-        stamp = os.path.getmtime(os.path.join(dma.agent_folder_path, dma.resolve_agent_file(key[0])))
+        stamp = (os.path.getmtime(os.path.join(dma.agent_folder_path, dma.resolve_agent_file(key[0]))),
+                 dma.icon_stamp())
     except (OSError, TypeError):
         stamp = None
     hit = cache.get(key)
@@ -6051,6 +6053,34 @@ def _agent_maintenance():
     if dmag.digest(_text) != st.session_state[_base_key]:
         _c2.warning("This file changed after you opened it (another user, another tab, an editor). "
                     "Press Reload to see the current version; a save now would be refused.")
+
+    # Persona icons live in Notion (or the persona file), where a change is not
+    # seen until the caches are dropped; this reads them again and redraws the
+    # chat avatars in every open session.
+    _ic1, _ic2 = st.columns([1, 5])
+    if _ic1.button("Update icons", key="am_icons",
+                   help="Read the icons of this agent and its personas again (Notion included) and "
+                        "show the new ones in the chat of every open session."):
+        with _ic2:
+            with st.spinner("Reading icons..."):
+                try:
+                    st.session_state[f"_am_icons::{_file}"] = dma.refresh_icons(_file)
+                except Exception as _e:
+                    st.session_state[f"_am_icons::{_file}"] = None
+                    st.error(f"Could not read the icons: {_e}")
+    _icons = st.session_state.get(f"_am_icons::{_file}")
+    if _icons:
+        _ic2.caption("Icons now in use. Looked up in this order: the persona's `character_icon`, "
+                     "its `character_image`, then `PERSONALITY.ICON`.")
+        for _start in range(0, len(_icons), 6):
+            _cols = st.columns(6)
+            for _col, _row in zip(_cols, _icons[_start:_start + 6]):
+                if _row["icon"]:
+                    _col.image(_row["icon"], width=64)
+                else:
+                    _col.markdown("—")
+                _col.caption(f"**{_row['label']}**  \n" + (_row["source"] or "no icon set")
+                             + ("".join(f"  \n⚠ {_p}" for _p in _row["problems"])))
 
     def _save(new_text, what):
         try:

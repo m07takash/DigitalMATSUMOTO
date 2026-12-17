@@ -100,11 +100,12 @@ def _icon_source(icon):
     return ""
 
 
-def _icon_fetch(ref):
+def _icon_fetch(ref, force=False):
     """Local file for an icon reference: a path (see _icon_source) or an
     http(s) URL such as a Notion file column. A URL is downloaded once and kept
     under TEMP_FOLDER/icons/src, keyed by the URL without its query: Notion
-    signs a new query on every read, while the path stays the same file."""
+    signs a new query on every read, while the path stays the same file.
+    `force` downloads it again."""
     if not isinstance(ref, str) or not ref.strip():
         return ""
     ref = ref.strip()
@@ -119,7 +120,7 @@ def _icon_fetch(ref):
         ext = ".img"
     out_dir = Path(system_setting_dict.get("TEMP_FOLDER", "user/common/temp/")) / "icons" / "src"
     out = out_dir / f"{hashlib.md5(stable.encode()).hexdigest()[:16]}{ext}"
-    if not out.is_file():
+    if force or not out.is_file():
         import requests
         r = requests.get(ref, timeout=20)
         r.raise_for_status()
@@ -159,39 +160,86 @@ def icon_thumbnail(src):
     return str(out)
 
 
-def agent_icon(agent_file, persona_id=""):
-    """Thumbnail path for the WebUI avatar of an answer, or "" when nothing is
-    set. Looked up in order: the persona's character_icon, its
+def icon_lookup(agent_file, persona_id="", force=False):
+    """(thumbnail path or "", where it came from, problems) for the WebUI
+    avatar of an answer. Looked up in order: the persona's character_icon, its
     character_image, then PERSONALITY.ICON (a persona's personality replaces
-    the agent's, as in _apply_persona)."""
+    the agent's, as in _apply_persona). `force` downloads URLs again."""
     agent_file = resolve_agent_file(agent_file)
     if not agent_file:
-        return ""
+        return "", "", []
     refs, personality = [], None
     if persona_id:
         import DigiM_AgentPersona as dap
         for p in dap.load_personas(template_agent=agent_file):
             if p.get("persona_id") == persona_id:
-                refs += [p.get("character_icon"), p.get("character_image")]
+                refs += [("character_icon", p.get("character_icon")),
+                         ("character_image", p.get("character_image"))]
                 personality = p.get("personality") or None
                 break
     if personality is None:
         data = dmu.read_json_file(agent_file, agent_folder_path) or {}
         personality = data.get("PERSONALITY") or {}
-    refs.append((personality or {}).get("ICON"))
-    for ref in refs:
+    refs.append(("PERSONALITY.ICON", (personality or {}).get("ICON")))
+    problems = []
+    for where, ref in refs:
         if not ref:
             continue
         try:
-            src = _icon_fetch(ref)
+            src = _icon_fetch(ref, force=force)
         except Exception as e:
             import logging
             # Without this an unreachable file would look like "no icon set".
             logging.getLogger(__name__).warning(f"icon {str(ref)[:80]!r} for {agent_file}/{persona_id}: {e}")
+            problems.append(f"{where}: {e}")
             continue
         if src:
-            return icon_thumbnail(src)
-    return ""
+            return icon_thumbnail(src), where, problems
+        problems.append(f"{where}: {str(ref)[:80]!r} is not an image file that exists")
+    return "", "", problems
+
+
+def agent_icon(agent_file, persona_id=""):
+    """Thumbnail path for the WebUI avatar of an answer, or "" when nothing is set."""
+    return icon_lookup(agent_file, persona_id)[0]
+
+
+def _icon_stamp_path():
+    return Path(system_setting_dict.get("TEMP_FOLDER", "user/common/temp/")) / "icons" / "refresh.stamp"
+
+
+def icon_stamp():
+    """Changes when someone presses Update icons. Every WebUI session keys its
+    avatar cache on it, so the new icons show without a browser reload."""
+    try:
+        return os.stat(_icon_stamp_path()).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def refresh_icons(agent_file):
+    """Read the icons of an agent and of its personas again: the Notion persona
+    lists are re-queried and URLs downloaded again. Returns one row per icon,
+    {"label", "persona_id", "icon", "source", "problems"}, for the screen."""
+    import DigiM_AgentPersona as dap
+    dap.clear_notion_cache()
+    agent_file = resolve_agent_file(agent_file)
+    data = dmu.read_json_file(agent_file, agent_folder_path) or {}
+    rows = [("", f"{data.get('NAME') or agent_file} (agent)")]
+    # Personas only answer for agents with an ORG; listing them for any other
+    # agent would show unrelated personas without a template_agent.
+    if data.get("ORG"):
+        for p in dap.load_personas(template_agent=agent_file):
+            rows.append((p.get("persona_id", ""), f"{p.get('persona_id', '')}: {p.get('name', '')}"))
+    out = []
+    for persona_id, label in rows:
+        icon, source, problems = icon_lookup(agent_file, persona_id, force=True)
+        out.append({"label": label, "persona_id": persona_id, "icon": icon,
+                    "source": source, "problems": problems})
+    stamp = _icon_stamp_path()
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.touch()
+    return out
 
 
 class SupportAgentRef(str):

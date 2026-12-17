@@ -1506,6 +1506,7 @@ Users with `Allowed["Agent Maintenance"]: true` get **Agent Maintenance** in the
 - **A save is refused when the file changed after you opened it** (another user, another tab, an editor). Press **Reload** and edit again.
 - The previous version is first written to `user/common/agent/_backup/<agent>/` (latest 30 per agent, not in git) and can be restored from **Backups**.
 - **New agent** copies the open agent to a new file. A name that exists, or the old name of a renamed agent, cannot be used.
+- **Update icons** reads the icons of the agent and of its personas again (the Notion persona list and the images are fetched again). It lists the icons now in use with where each came from (`character_icon` / `character_image` / `PERSONALITY.ICON`), and the chat avatars of everyone with the app open switch to the new icons on their next interaction, without a reload. Use it after changing an icon in Notion.
 - Agents cannot be renamed or deleted here, because saved sessions, practices and other agents refer to them by file name. Turn `DISPLAY` off to hide one.
 - Changes are used from the next turn. Bands `1X` / `2X` / `5X` / `6X` are distributed, so a change shows up in git (the screen says so). Text files named in `CHARACTER` and persona xlsx files are not edited on this screen.
 
@@ -2650,7 +2651,7 @@ Chosen with **Persona mode** under "Personas:" in the sidebar (default: the agen
 - `habits` / `knowledge` can be multi-select, or text with `ALL` or comma-separated names
 - With `active` as a checkbox, unchecked pages are excluded (without the property, every page is used)
 - `personality` / `define_code` take JSON, as in Excel
-- `character_icon` / `character_image` can be files properties with the image uploaded (the first file is used). The avatar is shown as a 128px square on answer bubbles, and the thumbnail is made once under `TEMP_FOLDER/icons/`. With neither set, `ICON` in `personality` (the same key as the agent's `PERSONALITY.ICON`) is used, and without that the default avatar
+- `character_icon` / `character_image` can be files properties with the image uploaded (the first file is used). The avatar is shown as a 128px square on answer bubbles, and the thumbnail is made once under `TEMP_FOLDER/icons/`. After replacing one in Notion, read it again with **Update icons** in Agent Maintenance. With neither set, `ICON` in `personality` (the same key as the agent's `PERSONALITY.ICON`) is used, and without that the default avatar
 - **The page body becomes the character profile** (when `character_text` and `character_file` are empty). Headings and lists are passed as Markdown-like text
 - The DB is read at most once per `PERSONA_NOTION_CACHE_SEC` in `setting.yaml` (default 60 seconds), and a page body is re-read only when the page was edited. When Notion cannot be reached, the last successful read is used
 - Share the DB with your Notion integration (the same `NOTION_TOKEN` as the Notion RAG ingestion)
