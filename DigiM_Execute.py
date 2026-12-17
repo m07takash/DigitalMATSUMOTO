@@ -1376,10 +1376,13 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
             support_agent, _rag_input_text, [], situation_prompt_support, query_vec, cfg["RAG_query_gene"],
             _rag_query_hint, user_memory_context, cfg["memory_use"],
             agent, _rag_generators_picked)
-        # Kick off meta search in parallel
+        # Kick off meta search in parallel. It reads the user's question only:
+        # an injected web search or a previous step's output brings dates of
+        # its own, and every one of them became a search period.
+        _meta_input_text = dmt.strip_skill_wraps(execution.get("_META_QUERY_TEXT") or _rag_input_text)
         future_meta = executor.submit(
             _build_meta_searches, service_info, user_info, session_id, session_name,
-            support_agent, _rag_input_text, [], situation_prompt_support, query_vec, cfg["meta_search"],
+            support_agent, _meta_input_text, [], situation_prompt_support, query_vec, cfg["meta_search"],
             agent)
 
         memories_selected = future_memory.result() if future_memory else []
@@ -2205,6 +2208,10 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
     # B-2: Load execution settings
     last_only = in_execution.get("LAST_ONLY", False)
     cfg = _parse_execution_settings(in_execution)
+    # The period the user asked about is the same for every chain step, while a
+    # step's own input (a previous output, an injected web search) is not.
+    # Taken before the BEFORE skills append to user_query.
+    _meta_query_text = in_rag_query_text or user_query
 
     session = dms.DigiMSession(session_id, session_name)
     # For multi-persona parallel execution, set the starting position via sub_seq_start (default 1)
@@ -2471,7 +2478,10 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
         # Candidate pool is the picked personas; max count is execution["MAX_PERSONAS"] / setting.yaml
         # When THINKING_TARGETS.personas is False, skip selection (_resolve_step_personas falls back to UI selection)
         _personas_target_on = _targets.get("personas", True) if isinstance(_targets, dict) else True
-        if _personas_target_on and any(c.get("PERSONAS") == "THINKING" for c in chains):
+        # PERSONAS_ALL: everyone selected answers, so there is nothing to pick
+        # and MAX_PERSONAS does not apply.
+        _personas_all = bool(in_execution.get("PERSONAS_ALL"))
+        if (_personas_target_on or _personas_all) and any(c.get("PERSONAS") == "THINKING" for c in chains):
             _max_p = int(in_execution.get("MAX_PERSONAS",
                                            system_setting_dict.get("MAX_PERSONAS", 3)))
             # Someone left out of the pick must not answer, so the rest of the ORG
@@ -2488,7 +2498,10 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                                                            source=agent.agent.get("PERSONA_SOURCE"))
                 except Exception as _e:
                     _candidates = []
-            if len(_candidates) <= 1:
+            if _personas_all:
+                _selected_ids = [p.get("persona_id") for p in _candidates]
+                _select_reason = "all selected personas answer (PERSONAS_ALL)"
+            elif len(_candidates) <= 1:
                 # Nothing to choose between.
                 _selected_ids = [p.get("persona_id") for p in _candidates]
                 _select_reason = "only one persona is selected" if _candidates else "no persona is selected"
@@ -2731,6 +2744,7 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
                     "_CONTENTS_CACHE":   in_execution.get("_CONTENTS_CACHE"),
                     "_SUB_SEQ_START":    in_execution.get("_SUB_SEQ_START"),
                     "_SESSION_BASE_PATH": in_execution.get("_SESSION_BASE_PATH", ""),
+                    "_META_QUERY_TEXT":  _meta_query_text,
                     # AgentSearch shared recursion counter — pass-through so nested
                     # AgentSearch calls keep honoring the same cap.
                     "_AGENT_SEARCH_STATE": in_execution.get("_AGENT_SEARCH_STATE"),

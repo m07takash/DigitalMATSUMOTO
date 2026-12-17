@@ -449,6 +449,8 @@ def validate(file: str, data) -> Tuple[List[str], List[str]]:
         errors.append(f"EXECUTION_DEFAULTS.DISCUSSION_SPEAKER_BIAS: must be a number from 0 to {dme.SPEAKER_BIAS_LIMIT}")
     if "DISCUSSION_RULES" in ed and not isinstance(ed["DISCUSSION_RULES"], str):
         errors.append("EXECUTION_DEFAULTS.DISCUSSION_RULES: must be text")
+    if "PERSONAS_ALL" in ed and not isinstance(ed["PERSONAS_ALL"], bool):
+        errors.append("EXECUTION_DEFAULTS.PERSONAS_ALL: must be true or false")
     if "WEB_SEARCH_MAX_QUERIES" in ed:
         import DigiM_Tool as dmt
         _wl = getattr(dmt, "WEB_SEARCH_MAX_QUERIES_LIMIT", 6)

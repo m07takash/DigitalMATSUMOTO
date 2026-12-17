@@ -561,6 +561,7 @@ def _apply_agent_execution_defaults(agent_data):
         "RAG_QUERY_GENE": "RAG_query_gene",
         "META_SEARCH": "meta_search",
         "WEB_SEARCH_GUARDRAIL": "web_search_guardrail",
+        "PERSONAS_ALL": "personas_all",
     }
     for _k, _attr in _bool_map.items():
         if _k in e:
@@ -1467,6 +1468,8 @@ def initialize_session_states():
         st.session_state.discussion_speaker_bias = 1.0
     if 'discussion_rules' not in st.session_state:
         st.session_state.discussion_rules = None
+    if 'personas_all' not in st.session_state:
+        st.session_state.personas_all = False
     if 'max_personas' not in st.session_state:
         try:
             _yaml = dmu.read_yaml_file("setting.yaml")
@@ -10893,11 +10896,18 @@ def main():
                 st.session_state.selected_persona_ids = [_label_to_pid[lbl] for lbl in _selected_labels]
                 # The agent's EXECUTION_DEFAULTS.MAX_PERSONAS is applied to
                 # max_personas on agent switch / session load, so it is the default here.
+                st.session_state.personas_all = st.checkbox(
+                    "Answer with all selected personas",
+                    value=bool(st.session_state.get("personas_all", False)),
+                    help=("On: every persona selected above answers, without the automatic pick, and Max Personas "
+                          "is not used. Off: PersonaSelector picks up to Max Personas of them for the question."),
+                )
                 st.session_state.max_personas = st.number_input(
                     "Max Personas",
                     min_value=1, max_value=20,
                     value=int(st.session_state.get("max_personas", 3)),
                     step=1,
+                    disabled=bool(st.session_state.personas_all),
                     help=("Upper bound on how many personas PersonaSelector picks from the ones selected above"
                           " in chain.PERSONAS=\"THINKING\" steps. Personas picked by hand above"
                           " all run in chain.PERSONAS=\"WEB_UI\" steps."),
@@ -14411,6 +14421,7 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                     "PRIVATE_MODE":      st.session_state.private_mode,
                     "THINKING_MODE":     st.session_state.thinking_mode,
                     "MAX_PERSONAS":      int(st.session_state.get("max_personas", 3)),
+                    "PERSONAS_ALL":      bool(st.session_state.get("personas_all", False)),
                     "PERSONAS_SELECTED_ONLY": True,
                     "PERSONAS_MODE":     st.session_state.get("personas_mode", "INDEPENDENT"),
                     "DISCUSSION_MAX_ROUNDS": int(st.session_state.get("discussion_max_rounds", 2)),
@@ -14934,6 +14945,7 @@ f"Target sheet (sheets with Question: {len(_q_sheets)})"
                 execution["_CANDIDATE_SKILL_PICKS"] = _cand_skills
             # Phase 7: inject PersonaSelector cap into execution
             execution["MAX_PERSONAS"] = int(st.session_state.get("max_personas", 3))
+            execution["PERSONAS_ALL"] = bool(st.session_state.get("personas_all", False))
             execution["PERSONAS_SELECTED_ONLY"] = True
             execution["PERSONAS_MODE"] = st.session_state.get("personas_mode", "INDEPENDENT")
             execution["DISCUSSION_MAX_ROUNDS"] = int(st.session_state.get("discussion_max_rounds", 2))

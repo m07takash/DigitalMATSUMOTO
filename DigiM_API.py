@@ -140,6 +140,9 @@ class InputData(BaseModel):
     thinking_targets: Optional[List[str]] = None
     # Cap for PersonaSelector when the practice uses PERSONAS="THINKING".
     max_personas: Optional[int] = None
+    # Every persona in `personas` (or the ORG) answers, without the automatic
+    # pick; max_personas does not apply then.
+    personas_all: Optional[bool] = None
     # How the personas of a multi-persona turn answer: INDEPENDENT (parallel,
     # none sees the others) / SEE_OTHERS (one by one, reading earlier answers) /
     # DISCUSSION (in rounds) / FREE_TALK (random order, weighted by closeness to
@@ -743,7 +746,7 @@ def _api_execution_defaults() -> dict:
 
 _EXECUTION_DEFAULT_KEYS = ("STREAM_MODE", "MEMORY_USE", "MEMORY_SAVE", "SAVE_DIGEST",
                            "PRIVATE_MODE", "MAGIC_WORD_USE", "RAG_QUERY_GENE",
-                           "META_SEARCH", "WEB_SEARCH_GUARDRAIL")
+                           "META_SEARCH", "WEB_SEARCH_GUARDRAIL", "PERSONAS_ALL")
 
 
 def _agent_execution_defaults(agent_file: str) -> dict:
@@ -831,6 +834,7 @@ def _build_execution_dict(data: InputData, agent_file: str = "") -> tuple:
         "EMPHASIS_MODE": data.emphasis_mode,
         "MATCH_INPUT_LANGUAGE": data.match_input_language,
         "MAX_PERSONAS": data.max_personas,
+        "PERSONAS_ALL": data.personas_all,
         "PERSONAS_MODE": (data.personas_mode or "").upper() or None,
         "DISCUSSION_MAX_ROUNDS": data.discussion_max_rounds,
         "DISCUSSION_MAX_TOKENS": data.discussion_max_tokens,

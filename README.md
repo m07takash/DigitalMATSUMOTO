@@ -1130,6 +1130,7 @@ KNOWLEDGE / BOOK の各 `DATA` 要素に `META_SEARCH.CONDITIONS[]` を書くと
 - **サブクエリは 1 本**: `range` / `in` / `equals` 条件を `$or` で束ねた WHERE 追加サブクエリ 1 本 + 通常クエリ。`contains` はサブクエリ結果に post-filter で BONUS を追加適用（`contains` のみで chunk を新規発掘したい場合はサブクエリ `n_results` が自動で拡張されます）
 - **`@auto` サイドカー**: `save_rag_chunk_db` の末尾で対象 FIELD の distinct 値を集めて `<RAG_FOLDER_DB>/_meta_field_values/<DATA_NAME>.json` に保存。`UpdateRAG` すれば最新化される。UI から都度スキャンしないため runtime のオーバーヘッド無し
 - **`META_EXTRACT` 未登録の場合**: SUPPORT_AGENT に `META_EXTRACT` が無いエージェントは、従来どおり `EXTRACT_DATE` が呼ばれ DATE のみサポートされます（後方互換）
+- **抽出が読むのはユーザーの質問だけ**: Web検索の結果や前のステップの出力（プラクティスのチェーン2段目以降の入力など）は渡しません。そこに出てくる日付まで期間として抽出され、「昨日のこと」と聞いても何年分もの範囲になっていたためです。プラクティスのどのステップでも、ターンの最初の質問から抽出します。DATE は「質問が対象にしている期間」だけを、相対表現（昨日・先週・最近など）は現在日時から最小の範囲で返すよう、`prompt_templates` の `Meta Extract` に規則を書いています
 
 > ナレッジグラフのソースCSVも `user/common/csv/` に置けます。`mapping.json` の `FILE` は**グラフフォルダ基準の相対パス**として解決されるので、`"FILE": "../../../csv/Sample01_Relations.csv"` と書けば `user/common/csv/` を参照できます（サンプルはこの形）。グラフフォルダの中に `source/` を作って置く形でも構いません。
 
@@ -1796,6 +1797,7 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
     "WEB_SEARCH_ENGINE": "",
     "WEB_SEARCH_MAX_QUERIES": 4,
     "MAX_PERSONAS": 3,
+    "PERSONAS_ALL": false,
     "PERSONAS_SELECTED": "ALL",
     "PERSONAS_MODE": "INDEPENDENT",
     "DISCUSSION_MAX_ROUNDS": 2,
@@ -1806,7 +1808,7 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
 }
 ```
 
-`PERSONAS_SELECTED` は、サイドバーの **Personas:** で最初に選ばれているペルソナです（`ORG` を持つエージェントだけ）。`"ALL"` で ORG の全員、`["R0002", "Vincent"]` のような配列で個別に指定します（`persona_id` か名前）。書かなければ誰も選ばれていません。エージェントか ORG を切り替えたときに入り、その後の手での変更はそのまま保たれます。`THINKING` の自動選定が ON なら、**選択中の人の中から**最大 `MAX_PERSONAS` 人が選ばれて答えます（下の「ORG / Persona」を参照）。`PERSONAS_MODE`（`INDEPENDENT` / `SEE_OTHERS` / `DISCUSSION` / `FREE_TALK`）と `DISCUSSION_MAX_ROUNDS` / `DISCUSSION_MAX_REMARKS` / `DISCUSSION_MAX_TOKENS` / `DISCUSSION_SPEAKER_BIAS` / `DISCUSSION_RULES` は、サイドバーの **Persona mode** とその設定の既定値です（下の「ペルソナの答え方」）。
+`PERSONAS_SELECTED` は、サイドバーの **Personas:** で最初に選ばれているペルソナです（`ORG` を持つエージェントだけ）。`"ALL"` で ORG の全員、`["R0002", "Vincent"]` のような配列で個別に指定します（`persona_id` か名前）。書かなければ誰も選ばれていません。エージェントか ORG を切り替えたときに入り、その後の手での変更はそのまま保たれます。`THINKING` の自動選定が ON なら、**選択中の人の中から**最大 `MAX_PERSONAS` 人が選ばれて答えます（下の「ORG / Persona」を参照）。`PERSONAS_ALL` を `true` にすると、自動選定をせず、選択中の全員が答えます（サイドバーの **Answer with all selected personas** の既定値）。`PERSONAS_MODE`（`INDEPENDENT` / `SEE_OTHERS` / `DISCUSSION` / `FREE_TALK`）と `DISCUSSION_MAX_ROUNDS` / `DISCUSSION_MAX_REMARKS` / `DISCUSSION_MAX_TOKENS` / `DISCUSSION_SPEAKER_BIAS` / `DISCUSSION_RULES` は、サイドバーの **Persona mode** とその設定の既定値です（下の「ペルソナの答え方」）。
 
 `TIME_MODE` は Conversation Settings の **Time Setting** の既定値で、`"Real Date"`（実時刻）/ `"Custom Date"`（指定日時）/ `"No Date"`（日付を渡さない）のいずれか。`"Real Date"` を指定すると、セッションを開き直すたびに現在時刻が入り直します。
 
@@ -2616,6 +2618,7 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 - **候補プール**: 「Personas:」で**選択中のペルソナだけ**。外した人は選ばれない。1人だけなら選定をせずその人が、誰も選んでいなければテンプレートのエージェント自身が回答する。API で `personas` を省略したときだけ、ORG に合致する全員が候補になる
 - **発動条件**: Thinking Mode が ON で、Thinking Targets に `Personas` が入っていること（エージェント JSON では `THINKING.TARGETS` に `"Personas"`）。入っていないと選定を飛ばし、UI で選んだペルソナが全員回答する
 - **上限N**: WebUIサイドバーの「Personas:」の下の「Max Personas」入力。既定はエージェントの `EXECUTION_DEFAULTS.MAX_PERSONAS`（無ければユーザーの Defaults の `Max Personas`、`setting.yaml` の `MAX_PERSONAS=3` の順）。`PERSONAS = "WEB_UI"` のステップでは使わず、UI で選んだ人数がそのまま走る
+- **全員に答えさせる**: 「Max Personas」の上の **Answer with all selected personas** を ON にすると、PersonaSelector を呼ばずに、「Personas:」で選んだ全員が答える（Max Personas は使わず、入力欄は灰色になる）。自動選定は質問に関係の薄い人を外すので、上限を7にしても7人全員が答えるとは限らない。全員の意見が欲しいときに使う。既定はエージェントの `EXECUTION_DEFAULTS.PERSONAS_ALL`（無ければ OFF）。API では `personas_all`
 - **選定ロジック**: PersonaSelectorが各ペルソナの `purpose`（どんな相談のときに選ぶか）と `act` を読み、質問に関係が強く、互いに補完的な視点を持つペルソナを**原則N人**選ぶ。関係する人がN人に満たないときだけ減らす（無関係な人で数を埋めない）。Memory Use が ON なら会話のダイジェストも渡すので、「その件は？」のような続きの質問も前の話題で選ぶ
 - **1人だけ選ばれたとき**: そのペルソナとして回答する（テンプレートエージェントのままにはならない）。比べる相手がいないので、比較・まとめのステップ（`SKIP_IF_SINGLE_PERSONA`）は省く。誰も選ばれていないときも同じ
 - **フォールバック**: 選定失敗 / 0人選定 → UI multiselect の選択のうち先頭から最大N人（全員を初期選択にしていても、選定の失敗で全員が回答しないように上限をかける）
@@ -4432,6 +4435,7 @@ curl -s http://localhost:8899/jobs/540f67f1...
 | `thinking_targets` | エージェントの `THINKING.TARGETS` | Thinking に任せる対象のラベル配列（`Habit` / `Web Search` / `RAG Query` / `Books` / `Skills` / `Personas`）。`Skills` を含めると、`DEFAULT` でONになっているだけの BEFORE スキルは Thinking が選んだときだけ走る |
 | `max_thinking_turns` | エージェントの `THINKING.MAX_TURNS` | Thinking を何ターンまで走らせるか（1〜5に自動 clamp）。2以上にすると、sufficient=false のとき予備Web検索→次ターンThinkingを繰り返す。`thinking_mode=true` の時のみ意味を持つ |
 | `max_personas` | （未指定） | PersonaSelector の上限（practice が `PERSONAS="THINKING"` のときだけ意味を持つ） |
+| `personas_all` | エージェントの `EXECUTION_DEFAULTS.PERSONAS_ALL`（無ければ `false`） | `true` で自動選定をせず、`personas`（省略時は ORG の全員）が全員答える。`max_personas` は使わない |
 | `personas_mode` | エージェントの `EXECUTION_DEFAULTS.PERSONAS_MODE`（無ければ `INDEPENDENT`） | ペルソナの答え方。`INDEPENDENT`（並列・互いに見ない）/ `SEE_OTHERS`（1人ずつ・先の回答を読む）/ `DISCUSSION`（巡ごとに議論）/ `FREE_TALK`（発言者を毎回抽選）。`discussion_max_rounds`（DISCUSSION、既定 2、1〜10）/ `discussion_max_remarks`（FREE_TALK、既定 6、2〜30）/ `discussion_speaker_bias`（FREE_TALK、既定 1.0、0〜3）/ `discussion_max_tokens`（既定 0 = 上限なし）/ `discussion_rules`（省略で組み込みのルール、`""` でルールなし）は議論のときだけ使う |
 | `match_input_language` | （未指定） | ユーザーが書いた言語で返す（`PERSONALITY.LANGUAGE` を上書き）。同名のフラグ型 SKILL を `skills` で選んでも同じ効果 |
 | `insert_citations` | `true` | 応答本文に `[N]` 引用マーカーを挿入し、末尾に `## Reference Info` セクション（Web / Book のソース一覧）を付ける |

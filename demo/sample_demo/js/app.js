@@ -208,6 +208,7 @@
     }
     if (r && r.web_search) $("#chat-web-search-max").max = r.web_search.max_queries_limit || 1;
     $("#chat-web-search-max").value = d.WEB_SEARCH_MAX_QUERIES || 1;
+    $("#chat-personas-all").checked = !!d.PERSONAS_ALL;
     $("#chat-persona-mode").value = d.PERSONAS_MODE || "INDEPENDENT";
     $("#chat-discussion-rounds").value = d.DISCUSSION_MAX_ROUNDS || 2;
     $("#chat-discussion-tokens").value = d.DISCUSSION_MAX_TOKENS || 0;
@@ -348,6 +349,7 @@
       const pids = checkedValues("#chat-personas");
       if (pids.length) body.personas = pids;
       if ($("#chat-include-query").checked) body.include_query = true;
+      body.personas_all = $("#chat-personas-all").checked;
       body.personas_mode = $("#chat-persona-mode").value;
       if (["DISCUSSION", "FREE_TALK"].includes(body.personas_mode)) {
         body.discussion_max_rounds = Number($("#chat-discussion-rounds").value || 2);
