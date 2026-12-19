@@ -1595,7 +1595,7 @@ The model with the key name specified in `DEFAULT` is used. It can also be switc
 | **Azure AI Foundry** | `generate_response_T_azure_foundry` | **Claude / Gemini / Llama etc.** deployed on Foundry (deployment name in `MODEL`) |
 | **Amazon Bedrock** | `generate_response_T_bedrock_openai` | **OpenAI GPT** models on Bedrock (Responses API). `MODEL` is an inference profile or a model id |
 | **Amazon Bedrock (ChatCompletions)** | `generate_response_T_bedrock_openai_chatcompletion` | **GPT OSS** on Bedrock (which has no Responses API on bedrock-runtime) |
-| **OpenAI-compatible API** | `generate_response_T_openai_compatible` | Another provider's API that takes OpenAI chat completions (**Sakana AI Fugu**, for example). The endpoint goes in `BASE_URL`, the key's env var name in `API_KEY_ENV` |
+| **OpenAI-compatible API** | `generate_response_T_openai_compatible` | Another provider's API that takes OpenAI chat completions (**Sakana AI Fugu**, **Meta Muse**, for example). The endpoint goes in `BASE_URL`, the key's env var name in `API_KEY_ENV` |
 
 **Using Azure AI Foundry (running Claude / Gemini on Azure)**
 
@@ -1628,7 +1628,7 @@ Foundry exposes OpenAI-compatible chat completions at `<endpoint>/models`, so **
 > - Image input is sent as a multimodal array only when an image is actually attached — text-only models reject that shape otherwise.
 > - Streaming behaviour varies by model; set `EXECUTION_DEFAULTS.STREAM_MODE` to `false` if a model misbehaves.
 
-**Using an OpenAI-compatible API (Sakana AI Fugu and the like)**
+**Using an OpenAI-compatible API (Sakana AI Fugu, Meta Muse and the like)**
 
 Any API that takes OpenAI chat completions works through `generate_response_T_openai_compatible`. The endpoint and the key are written per engine, so adding a provider needs no code change.
 
@@ -1655,6 +1655,8 @@ SAKANA_API_KEY="<API key>"
 - `TIMEOUT` (optional): seconds. `PARAMETER` is passed to the request as is.
 - Images are sent as a multimodal array only when one is attached (as with Foundry).
 
+> Meta's Muse (Model API) works the same way: `BASE_URL` `https://api.meta.ai/v1`, key `META_MODEL_API_KEY`, `MODEL` such as `muse-wonder-1.0` / `muse-spark-1.3` / `muse-ember-1.1` (all take `reasoning_effort`). Muse Wonder's `reasoning_effort` defaults to `max`; lowering it in `PARAMETER` (`"reasoning_effort": "medium"`, for example) answers faster.
+>
 > Sakana AI's Fugu answers by combining several models behind one model name, so expect its latency and token counts to vary more than a single model's. It is not offered in the EU/EEA. Check the model name to put in `MODEL` in Sakana AI's console.
 
 **Using Azure OpenAI Service**
@@ -1741,6 +1743,7 @@ By default the Bedrock Responses API **retains the request and the response serv
 | `generate_image_gemini` | Image generation by Google Gemini |
 | `generate_image_azure_dalle` | dall-e/gpt-image deployments on Azure OpenAI Service |
 | `generate_image_grok` | Image generation by xAI Grok Imagine (`XAI_API_KEY`). `PARAMETER` takes `n` (1-10) / `aspect_ratio` (`1:1`, `4:3`, `16:9`, `9:16`, …) / `resolution` (`1k`, `1.5k`, `2k`) / `response_format` (`b64_json`, `url`). `size` is not supported and is ignored |
+| `generate_image_openai_compatible` | Another provider's image generation that takes the OpenAI Images API (**Meta Muse Image**, for example). `BASE_URL` / `API_KEY_ENV` are written as for the LLM `generate_response_T_openai_compatible`. With attached images it edits them as references (`images.edit`; up to 10 for Muse Image 2), otherwise it generates. `PARAMETER` takes `size` (`"1024x1024"`, …) / `n` / `output_format` (default `png`). Muse Image 2 does not take `quality`. Example: `"MODEL": "muse-image-2.0"`, `"BASE_URL": "https://api.meta.ai/v1"`, `"API_KEY_ENV": "META_MODEL_API_KEY"` |
 
 #### THINKING (per-agent Thinking Mode defaults)
 

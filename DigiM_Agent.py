@@ -678,6 +678,28 @@ def get_agent_item(agent_file, item):
     agent_data = _read_agent_json(agent_file)
     return agent_data[item]
 
+def apply_overwrite(agent, overwrite_items):
+    """Apply overwrite_items to a built agent. An ENGINE.<type> that is a whole
+    engine config (it has FUNC_NAME, as the WebUI's engine pick does) replaces
+    the engine the agent was flattened to. Merged into it instead, the default
+    engine's PARAMETER (quality, max_tokens, ...) leaked into the picked engine,
+    and a provider that does not take that parameter refused the call."""
+    if not overwrite_items:
+        return
+    import copy
+    items = dict(overwrite_items)
+    engines = items.pop("ENGINE", None)
+    dmu.update_dict(agent.agent, items)
+    if isinstance(engines, dict):
+        target = agent.agent.setdefault("ENGINE", {})
+        for model_type, conf in engines.items():
+            if isinstance(conf, dict) and "FUNC_NAME" in conf:
+                target[model_type] = copy.deepcopy(conf)
+            else:
+                dmu.update_dict(target, {model_type: conf})
+    agent.set_property(agent.agent)
+
+
 # Set the properties of the LLM agent
 def set_normal_agent(agent):
     overwrite_items = {}

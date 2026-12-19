@@ -1089,6 +1089,52 @@ def generate_image_dalle(prompt, system_prompt, model, memories=[], image_paths=
     yield prompt_str, response, completion
 
 
+# Image generation on a provider that speaks the OpenAI Images API (Meta Muse
+# Image and the like), with BASE_URL / API_KEY_ENV in the engine entry as for
+# generate_response_T_openai_compatible. Attached images go to images.edit as
+# references; without any, images.generate.
+def generate_image_openai_compatible(prompt, system_prompt, model, memories=[], image_paths=[], agent_tools={}, stream_mode=True):
+    base_url = str(model.get("BASE_URL") or "").strip().rstrip("/")
+    if not base_url:
+        raise ValueError(f"ENGINE {model.get('NAME', '')}: BASE_URL is required for generate_image_openai_compatible")
+    client = _get_compat_client(base_url, _compat_api_key(model.get("API_KEY_ENV") or "OPENAI_API_KEY"),
+                                model.get("TIMEOUT"))
+
+    # Same prompt as generate_image_dalle: the conversation so far plus the request.
+    user_message = [{"role": "user", "content": prompt}]
+    memory_message = [{"role": m["role"], "content": m["text"]} for m in memories]
+    prompt_str = json.dumps(_sanitize_messages(memory_message + user_message), ensure_ascii=False).replace("\n", "").replace("\\", "")
+
+    params = dict(model.get("PARAMETER") or {})
+    # PNG rather than a provider default such as WebP, which exports and
+    # downstream viewers handle less reliably.
+    params.setdefault("output_format", "png")
+    refs = [p for p in (image_paths or []) if p and os.path.isfile(p)]
+    if refs:
+        files = [open(p, "rb") for p in refs]
+        try:
+            completion = client.images.edit(model=model["MODEL"], prompt=prompt_str[:3000],
+                                             image=files if len(files) > 1 else files[0], **params)
+        finally:
+            for f in files:
+                f.close()
+    else:
+        completion = client.images.generate(model=model["MODEL"], prompt=prompt_str[:3000], **params)
+
+    img_files = []
+    _img_dir = _image_temp_dir()
+    ext = "jpg" if params["output_format"] == "jpeg" else params["output_format"]
+    for num, d in enumerate(completion.data or []):
+        if not getattr(d, "b64_json", None):
+            continue
+        img_file = _img_dir + f"{num}_image.{ext}"
+        with open(img_file, "wb") as f:
+            f.write(base64.b64decode(d.b64_json))
+        img_files.append(img_file)
+
+    yield prompt_str, "Image generated.", img_files
+
+
 # Image generation via Azure OpenAI Service (DALL-E on Azure)
 def generate_image_azure_dalle(prompt, system_prompt, model, memories=[], image_paths=[], agent_tools={}, stream_mode=True):
     params = dict(model.get("PARAMETER") or {})

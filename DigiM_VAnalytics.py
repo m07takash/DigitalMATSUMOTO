@@ -51,9 +51,7 @@ rag_folder_db_path = system_setting_dict["RAG_FOLDER_DB"]
 def genLLMAgentSimple(service_info, user_info, session_id, session_name, agent_file, model_type="LLM", sub_seq=1, query="", import_contents=[], situation={}, overwrite_items={}, add_knowledge=[], prompt_temp_cd="No Template", execution={}, seq_limit="", sub_seq_limit=""):
     # Get model_name after applying overwrite
     agent = dma.DigiM_Agent(agent_file)
-    if overwrite_items:
-        dmu.update_dict(agent.agent, overwrite_items)
-        agent.set_property(agent.agent)
+    dma.apply_overwrite(agent, overwrite_items)
     model_name = agent.agent["ENGINE"][model_type]["MODEL"]
 
     # Execution settings

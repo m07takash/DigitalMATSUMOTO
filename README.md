@@ -1609,7 +1609,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/{DATA_NAME} --use-llm --embe
 | **Azure AI Foundry** | `generate_response_T_azure_foundry` | Foundry 上の **Claude / Gemini / Llama 等**のデプロイ（`MODEL`にデプロイ名を指定） |
 | **Amazon Bedrock** | `generate_response_T_bedrock_openai` | Bedrock 上の **OpenAI GPT** モデル（Responses API）。`MODEL` は推論プロファイル or モデルID |
 | **Amazon Bedrock (ChatCompletions)** | `generate_response_T_bedrock_openai_chatcompletion` | Bedrock 上の **GPT OSS**（bedrock-runtime では Responses 非対応のため） |
-| **OpenAI 互換 API** | `generate_response_T_openai_compatible` | OpenAI の Chat Completions と同じ形で呼べる他社の API（**Sakana AI の Fugu** など）。接続先は `BASE_URL`、キーは `API_KEY_ENV` に書いた環境変数名で指定 |
+| **OpenAI 互換 API** | `generate_response_T_openai_compatible` | OpenAI の Chat Completions と同じ形で呼べる他社の API（**Sakana AI の Fugu**、**Meta の Muse** など）。接続先は `BASE_URL`、キーは `API_KEY_ENV` に書いた環境変数名で指定 |
 
 **Azure AI Foundry の利用（Claude / Gemini 等を Azure 上で動かす）**
 
@@ -1642,7 +1642,7 @@ Foundry は OpenAI 互換の chat completions を `<endpoint>/models` で提供�
 > - 画像入力は、テキスト専用モデルが multimodal 形式を拒否するため、添付があるときだけ配列形式で送る実装になっています。
 > - ストリーミングはモデルによって挙動が異なる場合があります。うまくいかない場合は `EXECUTION_DEFAULTS.STREAM_MODE` を `false` にしてください。
 
-**OpenAI 互換 API の利用（Sakana AI の Fugu など）**
+**OpenAI 互換 API の利用（Sakana AI の Fugu、Meta の Muse など）**
 
 OpenAI の Chat Completions と同じ形で呼べる API は、`generate_response_T_openai_compatible` で使えます。接続先とキーはエンジンごとに書くので、提供元を足すときにコードの変更はいりません。
 
@@ -1669,6 +1669,8 @@ SAKANA_API_KEY="<API key>"
 - `TIMEOUT`（任意）: 秒数。`PARAMETER` はそのままリクエストに渡ります。
 - 画像は、添付があるときだけ配列形式で送ります（Foundry と同じ）。
 
+> Meta の Muse（Model API）も同じ形で使えます：`BASE_URL` は `https://api.meta.ai/v1`、キーは `META_MODEL_API_KEY`、`MODEL` は `muse-wonder-1.0` / `muse-spark-1.3` / `muse-ember-1.1` など（どれも `reasoning_effort` を受け付ける）。Muse Wonder は推論量 `reasoning_effort` の既定が `max`（最大）なので、`PARAMETER` で `"reasoning_effort": "medium"` などに下げると応答が速くなります。
+>
 > Sakana AI の Fugu は、複数のモデルを裏で組み合わせて答えるモデルです。応答時間とトークン数は普通のモデルより揺れやすいと考えてください。EU/EEA では提供されていません。`MODEL` に渡すモデル名は Sakana AI のコンソールで確認してください。
 
 **Azure OpenAI Service の利用**
@@ -1755,6 +1757,7 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
 | `generate_image_gemini` | Google Gemini による画像生成 |
 | `generate_image_azure_dalle` | Azure OpenAI Service 上の dall-e/gpt-image デプロイ |
 | `generate_image_grok` | xAI Grok Imagine による画像生成（`XAI_API_KEY`）。`PARAMETER` は `n`（1〜10）/ `aspect_ratio`（`1:1` `4:3` `16:9` `9:16` など）/ `resolution`（`1k` `1.5k` `2k`）/ `response_format`（`b64_json` `url`）。`size` は非対応（指定しても無視される） |
+| `generate_image_openai_compatible` | OpenAI の Images API と同じ形で呼べる他社の画像生成（**Meta の Muse Image** など）。`BASE_URL` / `API_KEY_ENV` は LLM の `generate_response_T_openai_compatible` と同じ書き方。添付画像があると参照画像として編集（`images.edit`、Muse Image 2 は最大10枚）、無ければ生成。`PARAMETER` は `size`（`"1024x1024"` など）/ `n` / `output_format`（既定 `png`）。Muse Image 2 は `quality` を受け付けない。例：`"MODEL": "muse-image-2.0"`、`"BASE_URL": "https://api.meta.ai/v1"`、`"API_KEY_ENV": "META_MODEL_API_KEY"` |
 
 #### THINKING（エージェント単位の Thinking Mode 既定値）
 

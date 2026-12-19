@@ -1131,9 +1131,7 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
     # Declare the agent (apply persona override if specified)
     timestamp_log += "[02.Agent setup start]" + str(datetime.now()) + "<br>"
     agent = dma.DigiM_Agent(agent_file, persona=persona)
-    if overwrite_items:
-        dmu.update_dict(agent.agent, overwrite_items)
-        agent.set_property(agent.agent)
+    dma.apply_overwrite(agent, overwrite_items)
 
     # Build content context
     contents_context = ""
