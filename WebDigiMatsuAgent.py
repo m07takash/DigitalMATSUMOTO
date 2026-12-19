@@ -67,8 +67,18 @@ if os.path.exists("system.env"):
     load_dotenv("system.env", override=False)
 _max_upload = os.getenv("WEB_MAX_UPLOAD_SIZE", "500")
 os.makedirs(".streamlit", exist_ok=True)
-with open(".streamlit/config.toml", "w") as _cf:
-    _cf.write(f"[server]\nmaxUploadSize = {_max_upload}\nmaxMessageSize = {_max_upload}\n")
+# This runs on every rerun. Write only when the content changes: a rewritten
+# config.toml makes a file-watching Streamlit reload its config, which can
+# deadlock the server (the site stops answering).
+_cfg_text = f"[server]\nmaxUploadSize = {_max_upload}\nmaxMessageSize = {_max_upload}\n"
+try:
+    with open(".streamlit/config.toml") as _cf:
+        _cfg_same = _cf.read() == _cfg_text
+except OSError:
+    _cfg_same = False
+if not _cfg_same:
+    with open(".streamlit/config.toml", "w") as _cf:
+        _cf.write(_cfg_text)
 
 import streamlit as st
 import pandas as pd
@@ -84,6 +94,7 @@ import DigiM_Context as dmc
 import DigiM_Util as dmu
 import DigiM_MstStore as dmms
 import DigiM_Tool as dmt
+import DigiM_Speech as dmsp
 import DigiM_ToolRegistry as dmtr
 import DigiM_GeneFeedback as dmgf
 import DigiM_GeneUserDialog as dmgu
@@ -1764,6 +1775,29 @@ def render_copy_button(text, key):
     <button onclick="navigator.clipboard.writeText(`{escaped}`).then(()=>{{this.textContent='Copied!';setTimeout(()=>this.textContent='Copy',1500)}})"
     style="background:transparent;border:1px solid #888;border-radius:4px;padding:2px 10px;cursor:pointer;font-size:12px;color:#888;">Copy</button>
     """, height=32)
+
+# Read-aloud of one answer. The audio costs an engine call, so it is made only
+# when asked; DigiM_Speech keeps the file in the session folder and the player
+# stays for this browser session (speech_audio).
+def _render_speech(seq, sub_seq, setting):
+    agent_file = (setting or {}).get("agent_file") or ""
+    if (setting or {}).get("type") != "LLM" or not agent_file or not dmsp.tts_available(agent_file):
+        return
+    session = st.session_state.session
+    key = f"{session.session_id}_{seq}_{sub_seq}"
+    made = st.session_state.setdefault("speech_audio", {})
+    if key not in made or not os.path.isfile(made[key]["path"]):
+        if not st.button("Speak", key=f"speak_{key}", help="Read this answer aloud in the agent's voice"):
+            return
+        with st.spinner("Generating speech..."):
+            try:
+                made[key] = dmsp.speak_turn(session.session_id, seq, sub_seq, session=session)
+            except Exception as e:
+                st.error(f"Speech failed: {e}")
+                return
+    r = made[key]
+    st.audio(r["path"], format="audio/wav")
+    st.caption(f"{r['engine']} / {r['voice'] or 'default voice'} / {r['seconds']}s")
 
 # Display the uploaded file
 def _load_session_summary_presets():
@@ -12085,6 +12119,7 @@ def main():
                                 show_uploaded_files_memory(seq_key, st.session_state.session.session_folder_path +"contents/", gen_content["file_name"], gen_content["file_type"])
                         render_copy_button(v2["response"]["text"] + _append_text,
                                             f"copy_{k}_{k2}")
+                        _render_speech(k, v2.get("_src_sub_seq_last", k2), v2.get("setting"))
 
                     if v2["setting"]["type"] in ["LLM","IMAGEGEN"]:
                         _perf_add("t_msg", _t_baton); _t_baton = _time.perf_counter()

@@ -1571,6 +1571,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/{DATA_NAME} --use-llm --embe
 | `LANGUAGE` | str | 使用言語 |
 | `SPEAKING_STYLE` | str | プロンプトテンプレートの `SPEAKING_STYLE` キー |
 | `CHARACTER` | str | `user/common/agent/character/` 配下の `.txt` / `.md`、または直接記述 |
+| `VOICE` | dict | 読み上げの声（`VOICE_NAME` / `BY_ENGINE`）。`ENGINE.TTS` があるときだけ使う（下の ENGINE の TTS を参照） |
 
 **WebUI ランタイム上書き — Personality Override**: Chat 画面の User Memory expander の直上に **Personality Override** expander があり、その会話だけ有効な PERSONALITY 上書きが可能（エージェント JSON は変更しない）。編集した項目のみ `overwrite_items["PERSONALITY"]` に詰めて `update_dict` の deep-merge で反映されるので、`BIG5` / `CHARACTER` などの未編集フィールドは JSON 既定値を保つ。BIG5 は 5 特性を1つでも変更した場合は全 5 値をまとめて上書き（部分マージ時の混在を防ぐ）。
 
@@ -1758,6 +1759,35 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
 | `generate_image_azure_dalle` | Azure OpenAI Service 上の dall-e/gpt-image デプロイ |
 | `generate_image_grok` | xAI Grok Imagine による画像生成（`XAI_API_KEY`）。`PARAMETER` は `n`（1〜10）/ `aspect_ratio`（`1:1` `4:3` `16:9` `9:16` など）/ `resolution`（`1k` `1.5k` `2k`）/ `response_format`（`b64_json` `url`）。`size` は非対応（指定しても無視される） |
 | `generate_image_openai_compatible` | OpenAI の Images API と同じ形で呼べる他社の画像生成（**Meta の Muse Image** など）。`BASE_URL` / `API_KEY_ENV` は LLM の `generate_response_T_openai_compatible` と同じ書き方。添付画像があると参照画像として編集（`images.edit`、Muse Image 2 は最大10枚）、無ければ生成。`PARAMETER` は `size`（`"1024x1024"` など）/ `n` / `output_format`（既定 `png`）。Muse Image 2 は `quality` を受け付けない。例：`"MODEL": "muse-image-2.0"`、`"BASE_URL": "https://api.meta.ai/v1"`、`"API_KEY_ENV": "META_MODEL_API_KEY"` |
+
+**TTS（音声合成・回答の読み上げ）：**
+
+回答を、答えたエージェント／ペルソナの声で読み上げます。音声は読み上げを頼んだときだけ作り、セッションフォルダの `speech/` に保存するので、同じ回答を2回目に再生するときは費用がかかりません（回答・声・エンジンのどれかが変わると作り直します）。
+
+```json
+"TTS": {
+  "DEFAULT": "Gemini-TTS",
+  "Gemini-TTS": {
+    "NAME": "Gemini-TTS",
+    "FUNC_NAME": "generate_speech_gemini",
+    "MODEL": "gemini-3.8-flash-tts",
+    "PARAMETER": {}
+  }
+}
+```
+
+| FUNC_NAME | 説明 |
+|-----------|------|
+| `generate_speech_gemini` | Gemini の TTS（`GEMINI_API_KEY`）。`MODEL` は `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts` など。声は `PERSONALITY.VOICE.VOICE_NAME`、無ければ `PARAMETER.voice_name`、それも無ければ `Kore` |
+
+- **声は `PERSONALITY.VOICE` に書きます**（`"VOICE": {"VOICE_NAME": "Schedar"}`）。声の名前は提供元ごとに違うので、エンジンごとに変えるときは `"BY_ENGINE": {"<ENGINE.TTS のキー>": {"VOICE_NAME": "..."}}` で上書きします。
+- **ペルソナの声は、そのペルソナの `personality`**（Notion / Excel / RDB の personality 列の JSON）に `VOICE` を書きます。`_apply_persona` と同じく、ペルソナの personality はエージェントの PERSONALITY を丸ごと置き換えるので、personality があって `VOICE` が無いペルソナはエンジンの既定の声になります（エージェントの声は引き継ぎません）。
+- 読み上げるのは回答の本文だけです。参照の節・引用番号（`[1]`）・図やコード・URL・Markdown の記号は読みません。長い回答は文の切れ目で約400字ずつに分け、並列に作ってつなぎます（1,400字の回答で約3分半の音声）。
+- 出力は WAV（24kHz・16bit・モノラル、1分あたり約2.9MB）です。
+- `VOICE.STYLE`（話し方の指示）は Gemini には送りません。gemini-3.8-flash-tts はシステム指示を受け付けず、本文の前に書くと指示文まで読み上げることが多かったためです。指示を受け付けるエンジンを足すときのための項目です。
+- 他社のエンジンを足すときは、`DigiM_FoundationModel.py` に `generate_speech_<提供元>(text, model, voice)` を書き、`(音声のバイト列, MIME タイプ)` を返します（WAV か 16bit PCM。PCM は MIME の `rate=` を読みます）。分割・結合・保存は `DigiM_Speech.py` が行います。
+- **WebUI**：エージェントに `ENGINE.TTS` があると、回答の吹き出しの下に **Speak** ボタンが出ます。押すと音声を作ってその場で再生でき、画面を再読み込みするまでプレイヤーが残ります。
+- **API**：`POST /sessions/{session_id}/turns/{seq}/speech`（保存済みの回答）と `POST /speech`（任意の文章）。どちらも WAV を返し、使ったエンジン・声・秒数を `X-Speech-*` ヘッダで返します（API リファレンス参照）。
 
 #### THINKING（エージェント単位の Thinking Mode 既定値）
 
@@ -4273,10 +4303,11 @@ FastAPI を起動すると、REST API 経由でエージェントを実行でき
 | `POST` | `/run_async_multipart` | `/run_async` の `multipart/form-data` 版 |
 | `GET` | `/jobs/{job_id}` | バックグラウンド実行の状態（`running` / `done` / `error`）。実行中は途中経過のメッセージと途中までの回答、終了後は `/run` と同じ形の `result` |
 | `GET` | `/agents` | 利用可能なエージェント一覧を取得 |
-| `GET` | `/agents/{agent_file}/engines` | エージェントの選択可能なエンジン一覧を取得 |
+| `GET` | `/agents/{agent_file}/engines` | エージェントの選択可能なエンジン一覧を取得（LLM / IMAGEGEN / TTS） |
 | `GET` | `/agents/{agent_file}/chat_options` | WebUI のチャットのサイドバーで選べるもの一式（エンジン、SKILL、BOOK、ORG とペルソナ、Thinking、人格、実行設定の初期値） |
 | `GET` | `/agents/{agent_file}/feedback` | エージェントのフィードバック設定を取得 |
 | `GET` | `/web_search_engines` | 利用可能なWeb検索エンジン一覧を取得 |
+| `POST` | `/speech` | 任意の文章をエージェント／ペルソナの声で読み上げ（WAV。`{"agent_file": "...", "text": "...", "persona_id": "", "engine": ""}`） |
 | `POST` | `/feedback` | フィードバックを送信（CSV/Notionに保存） |
 | `GET` | `/sessions` | セッション一覧を取得（新しい順。`?user_id=` / `?service_id=` / `?active=Y\|N` で絞り込み） |
 | `GET` | `/sessions/{session_id}` | セッションの会話履歴を取得（保存形式のまま） |
@@ -4285,6 +4316,7 @@ FastAPI を起動すると、REST API 経由でエージェントを実行でき
 | `GET` | `/sessions/{session_id}/turns/{seq}/detail` | ターンの Detail Information（`?sub_seq=`） |
 | `POST` | `/sessions/{session_id}/turns/{seq}/delete` | ターンを削除（WebUI と同じく非表示にするだけ） |
 | `POST` | `/sessions/{session_id}/turns/{seq}/memory` | Memory Off / On（`{"enabled": false}`） |
+| `POST` | `/sessions/{session_id}/turns/{seq}/speech` | 回答を、答えたエージェント／ペルソナの声で読み上げ（WAV。`{"sub_seq": "", "engine": ""}`、省略時はそのターンの最後の回答と既定のエンジン）。2回目からは保存済みの音声を返す |
 | `POST` | `/sessions/{session_id}/rename` | セッション名の変更（`{"name": "..."}`） |
 | `POST` | `/sessions/{session_id}/hide` | セッションを一覧から隠す（WebUI のサイドバーの Del） |
 | `POST` | `/sessions/{session_id}/activate` | 隠したセッションを再表示 |
@@ -4315,6 +4347,7 @@ FastAPI を起動すると、REST API 経由でエージェントを実行でき
 | 会話の表示（参照の節・SKILL の連結、画像、添付） | `GET /sessions/{id}/turns`（`response_display`、`images[].url`、`contents[].url`） |
 | 回答ごとの Detail Information、削除、Memory Off、Feedback | `/turns/{seq}/detail`、`/turns/{seq}/delete`、`/turns/{seq}/memory`、`POST /feedback` |
 | Markdown のダウンロード | `GET /sessions/{id}/export` |
+| 回答の読み上げ（Speak） | `POST /sessions/{id}/turns/{seq}/speech` |
 
 - 実行は WebUI と同じ `DigiMatsuExecute_MultiPersona` を通ります（ペルソナが0〜1件なら従来どおり `DigiMatsuExecute_Practice`）。
 - SUMMARY 表示（`view=summary`）の1ターンは、質問とそのターンの最後の回答です。フィードバックは各エントリの `sub_seq` と `answer_agent_file` に送ります（チェーンでは最後の回答が別のエージェントのことがあります）。Detail は `detail_sub_seq` で読みます。

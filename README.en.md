@@ -1557,6 +1557,7 @@ Defines the personality of the agent. Fields with an empty / unset value are not
 | `LANGUAGE` | str | Language used |
 | `SPEAKING_STYLE` | str | Key defined in `SPEAKING_STYLE` of the prompt template |
 | `CHARACTER` | str | A `.txt` / `.md` file under `user/common/agent/character/`, or direct prose |
+| `VOICE` | dict | The voice an answer is read aloud in (`VOICE_NAME` / `BY_ENGINE`). Used only when the agent has `ENGINE.TTS` (see TTS under ENGINE below) |
 
 **WebUI runtime override — Personality Override**: In the Chat screen, an **Personality Override** expander sits directly above the User Memory expander. It lets the operator override the active agent's PERSONALITY for that chat only (the agent JSON is NOT edited). Only the fields you changed are packed into `overwrite_items["PERSONALITY"]` and applied via `update_dict`'s deep-merge, so `BIG5` / `CHARACTER` and other untouched fields keep their JSON defaults. BIG5 is packed as a full 5-value set whenever any of the 5 traits was edited (to avoid a partial-merge mix with the JSON defaults).
 
@@ -1744,6 +1745,35 @@ By default the Bedrock Responses API **retains the request and the response serv
 | `generate_image_azure_dalle` | dall-e/gpt-image deployments on Azure OpenAI Service |
 | `generate_image_grok` | Image generation by xAI Grok Imagine (`XAI_API_KEY`). `PARAMETER` takes `n` (1-10) / `aspect_ratio` (`1:1`, `4:3`, `16:9`, `9:16`, …) / `resolution` (`1k`, `1.5k`, `2k`) / `response_format` (`b64_json`, `url`). `size` is not supported and is ignored |
 | `generate_image_openai_compatible` | Another provider's image generation that takes the OpenAI Images API (**Meta Muse Image**, for example). `BASE_URL` / `API_KEY_ENV` are written as for the LLM `generate_response_T_openai_compatible`. With attached images it edits them as references (`images.edit`; up to 10 for Muse Image 2), otherwise it generates. `PARAMETER` takes `size` (`"1024x1024"`, …) / `n` / `output_format` (default `png`). Muse Image 2 does not take `quality`. Example: `"MODEL": "muse-image-2.0"`, `"BASE_URL": "https://api.meta.ai/v1"`, `"API_KEY_ENV": "META_MODEL_API_KEY"` |
+
+**TTS (speech synthesis, reading answers aloud):**
+
+Reads an answer aloud in the voice of the agent or persona that gave it. Audio is made only when asked and kept in the session folder's `speech/`, so playing the same answer again costs nothing (a changed answer, voice or engine makes a new file).
+
+```json
+"TTS": {
+  "DEFAULT": "Gemini-TTS",
+  "Gemini-TTS": {
+    "NAME": "Gemini-TTS",
+    "FUNC_NAME": "generate_speech_gemini",
+    "MODEL": "gemini-3.8-flash-tts",
+    "PARAMETER": {}
+  }
+}
+```
+
+| FUNC_NAME | Description |
+|-----------|------|
+| `generate_speech_gemini` | Gemini TTS (`GEMINI_API_KEY`). `MODEL` is `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts` and so on. The voice is `PERSONALITY.VOICE.VOICE_NAME`, else `PARAMETER.voice_name`, else `Kore` |
+
+- **The voice goes in `PERSONALITY.VOICE`** (`"VOICE": {"VOICE_NAME": "Schedar"}`). Voice names differ by provider, so to use another voice on one engine, override it with `"BY_ENGINE": {"<ENGINE.TTS key>": {"VOICE_NAME": "..."}}`.
+- **A persona's voice goes in that persona's `personality`** (the personality column JSON in Notion / Excel / RDB). As in `_apply_persona`, a persona's personality replaces the agent's PERSONALITY entirely, so a persona with a personality but no `VOICE` speaks in the engine's default voice (it does not take the agent's).
+- Only the answer body is read. Reference sections, citation numbers (`[1]`), diagrams and code, URLs and Markdown marks are left out. A long answer is split at sentence ends into pieces of about 400 characters, made in parallel and joined (a 1,400-character answer is about three and a half minutes of audio).
+- The output is WAV (24 kHz, 16-bit, mono; about 2.9 MB a minute).
+- `VOICE.STYLE` (a speaking-style instruction) is not sent to Gemini: gemini-3.8-flash-tts takes no system instruction, and a style written before the text was often read aloud with it. The field is for engines that take instructions.
+- To add another provider, write `generate_speech_<provider>(text, model, voice)` in `DigiM_FoundationModel.py` returning `(audio bytes, MIME type)` (WAV or 16-bit PCM; for PCM the `rate=` in the MIME type is read). `DigiM_Speech.py` splits, joins and stores.
+- **WebUI**: when the agent has `ENGINE.TTS`, a **Speak** button appears under each answer bubble. Pressing it makes the audio and plays it there; the player stays until the page is reloaded.
+- **API**: `POST /sessions/{session_id}/turns/{seq}/speech` (a stored answer) and `POST /speech` (any text). Both return WAV, with the engine, voice and length in `X-Speech-*` headers (see the API reference).
 
 #### THINKING (per-agent Thinking Mode defaults)
 
@@ -4214,10 +4244,11 @@ When FastAPI is launched, you can execute the agent via REST API. It also suppor
 | `POST` | `/run_async_multipart` | `multipart/form-data` variant of `/run_async` |
 | `GET` | `/jobs/{job_id}` | State of a background run (`running` / `done` / `error`). While running: the progress message and the answer so far; when done: a `result` shaped like the `/run` response |
 | `GET` | `/agents` | Get the list of available agents |
-| `GET` | `/agents/{agent_file}/engines` | Get the list of engines available for the agent |
+| `GET` | `/agents/{agent_file}/engines` | Get the list of engines available for the agent (LLM / IMAGEGEN / TTS) |
 | `GET` | `/agents/{agent_file}/chat_options` | Everything the WebUI chat sidebar offers (engines, SKILLs, BOOKs, ORGs and personas, Thinking, personality, the execution toggles a turn starts from) |
 | `GET` | `/agents/{agent_file}/feedback` | Get the agent's feedback settings |
 | `GET` | `/web_search_engines` | Get the list of available Web search engines |
+| `POST` | `/speech` | Read any text aloud in an agent's or persona's voice (WAV; `{"agent_file": "...", "text": "...", "persona_id": "", "engine": ""}`) |
 | `POST` | `/feedback` | Send feedback (saved to CSV/Notion) |
 | `GET` | `/sessions` | Get the session list (newest first; filter with `?user_id=` / `?service_id=` / `?active=Y\|N`) |
 | `GET` | `/sessions/{session_id}` | Get the conversation history of a session (as stored) |
@@ -4226,6 +4257,7 @@ When FastAPI is launched, you can execute the agent via REST API. It also suppor
 | `GET` | `/sessions/{session_id}/turns/{seq}/detail` | A turn's Detail Information (`?sub_seq=`) |
 | `POST` | `/sessions/{session_id}/turns/{seq}/delete` | Delete a turn (hidden, as in the WebUI) |
 | `POST` | `/sessions/{session_id}/turns/{seq}/memory` | Memory Off / On (`{"enabled": false}`) |
+| `POST` | `/sessions/{session_id}/turns/{seq}/speech` | Read an answer aloud in the voice of the agent or persona that gave it (WAV; `{"sub_seq": "", "engine": ""}`, by default the turn's last answer and the default engine). Asking again returns the stored audio |
 | `POST` | `/sessions/{session_id}/rename` | Rename the session (`{"name": "..."}`) |
 | `POST` | `/sessions/{session_id}/hide` | Hide the session from the list (the WebUI sidebar's Del) |
 | `POST` | `/sessions/{session_id}/activate` | Show a hidden session again |
@@ -4256,6 +4288,7 @@ When FastAPI is launched, you can execute the agent via REST API. It also suppor
 | The conversation (reference sections and SKILL output appended, images, attachments) | `GET /sessions/{id}/turns` (`response_display`, `images[].url`, `contents[].url`) |
 | Per-answer Detail Information, delete, Memory Off, Feedback | `/turns/{seq}/detail`, `/turns/{seq}/delete`, `/turns/{seq}/memory`, `POST /feedback` |
 | Markdown download | `GET /sessions/{id}/export` |
+| Reading an answer aloud (Speak) | `POST /sessions/{id}/turns/{seq}/speech` |
 
 - Runs go through `DigiMatsuExecute_MultiPersona`, as in the WebUI (with zero or one persona it is `DigiMatsuExecute_Practice` as before).
 - In the SUMMARY view (`view=summary`) a turn is its question and its last answer. Send feedback to each entry's `sub_seq` and `answer_agent_file` (in a chain the last answer can come from another agent). Read Detail with `detail_sub_seq`.

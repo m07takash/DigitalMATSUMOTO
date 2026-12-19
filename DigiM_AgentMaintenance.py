@@ -39,7 +39,7 @@ SECTIONS = {
     "PERSONA_FILES": (list, False, "Persona xlsx files in persona_data/."),
     "PERSONA_NOTION_DBS": (list, False, "Persona databases (notion_db master keys)."),
     "PERSONALITY": (dict, True, "Profile, speaking style and CHARACTER text."),
-    "ENGINE": (dict, True, "Models by type (LLM / IMAGEGEN); DEFAULT names the one used."),
+    "ENGINE": (dict, True, "Models by type (LLM / IMAGEGEN / TTS); DEFAULT names the one used."),
     "HABIT": (dict, True, "Magic words and the practice each one runs. DEFAULT is required."),
     "KNOWLEDGE": (list, True, "RAG entries searched every turn."),
     "BOOK": (list, False, "RAG entries picked by Thinking or by hand."),
@@ -245,11 +245,15 @@ def _check_engine(data, errors, warns):
             w = f"ENGINE.{mt}.{k}".rstrip(".")
             if not isinstance(m, dict):
                 errors.append(f"{w}: must be an object"); continue
-            miss = [x for x in ("FUNC_NAME", "MODEL", "TOKENIZER", "MEMORY", "PARAMETER") if x not in m]
+            # A speech engine has no prompt, so no tokenizer or memory.
+            need = ("FUNC_NAME", "MODEL", "PARAMETER") if mt == "TTS" else ("FUNC_NAME", "MODEL", "TOKENIZER", "MEMORY", "PARAMETER")
+            miss = [x for x in need if x not in m]
             if miss:
                 errors.append(f"{w}: missing {', '.join(miss)}")
             if m.get("FUNC_NAME") and not hasattr(dmfm, m["FUNC_NAME"]):
                 errors.append(f"{w}.FUNC_NAME: {m['FUNC_NAME']!r} is not defined in DigiM_FoundationModel")
+            elif mt == "TTS" and m.get("FUNC_NAME") and not str(m["FUNC_NAME"]).startswith("generate_speech_"):
+                errors.append(f"{w}.FUNC_NAME: a TTS engine needs a generate_speech_* function")
             mem = m.get("MEMORY")
             if isinstance(mem, dict):
                 miss = [x for x in ("limit", "role", "priority", "similarity_logic", "digest") if x not in mem]
@@ -409,6 +413,21 @@ def validate(file: str, data) -> Tuple[List[str], List[str]]:
     icon = pers.get("ICON")
     if icon and not dma._icon_source(icon):
         warns.append(f"PERSONALITY.ICON: {icon!r} is not an image under the app root or the character folder")
+    voice = pers.get("VOICE")
+    if voice is not None:
+        tts = (data["ENGINE"].get("TTS") or {}) if isinstance(data["ENGINE"].get("TTS"), dict) else {}
+        if not isinstance(voice, dict):
+            errors.append("PERSONALITY.VOICE: must be an object (VOICE_NAME / STYLE / BY_ENGINE)")
+        else:
+            by = voice.get("BY_ENGINE") or {}
+            if not isinstance(by, dict):
+                errors.append("PERSONALITY.VOICE.BY_ENGINE: must be an object keyed by ENGINE.TTS names")
+            else:
+                for k in by:
+                    if k not in tts:
+                        warns.append(f"PERSONALITY.VOICE.BY_ENGINE.{k}: not an engine in ENGINE.TTS")
+            if not tts:
+                warns.append("PERSONALITY.VOICE: the agent has no ENGINE.TTS, so the voice is not used")
 
     if "DEFAULT" not in data["HABIT"]:
         errors.append("HABIT.DEFAULT is required")

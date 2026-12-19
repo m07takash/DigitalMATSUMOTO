@@ -26,6 +26,7 @@ import DigiM_MstStore as dmms
 import DigiM_Agent as dma
 import DigiM_GeneFeedback as dmgf
 import DigiM_AgentPersona as dap
+import DigiM_Speech as dmsp
 
 # Load the system.env file and set environment variables
 load_dotenv("system.env")
@@ -1612,6 +1613,70 @@ def set_turn_memory(session_id: str, seq: str, data: TurnMemorySetting):
             "memory_flg": "Y" if data.enabled else "N"}
 
 
+class TurnSpeechRequest(BaseModel):
+    sub_seq: str = ""
+    engine: str = ""
+
+
+class SpeechRequest(BaseModel):
+    agent_file: str
+    text: str
+    persona_id: str = ""
+    engine: str = ""
+
+
+def _speech_response(result):
+    # Engine and voice names come from the agent JSON, so they are quoted to
+    # stay valid header values.
+    return FileResponse(result["path"], media_type="audio/wav", headers={
+        "X-Speech-Engine": quote(result["engine"]), "X-Speech-Model": quote(result["model"]),
+        "X-Speech-Voice": quote(result["voice"] or ""), "X-Speech-Seconds": str(result["seconds"]),
+        "X-Speech-Chars": str(result["chars"]), "X-Speech-Cached": "true" if result["cached"] else "false"})
+
+
+def _speech_or_error(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (LookupError, FileNotFoundError) as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Speech engine failed: {e}")
+
+
+@app.post("/sessions/{session_id}/turns/{seq}/speech")
+def speak_turn(session_id: str, seq: str, data: Optional[TurnSpeechRequest] = None):
+    """WAV of one answer read aloud in the voice of the agent or persona that
+    gave it (ENGINE.TTS / PERSONALITY.VOICE). sub_seq defaults to the turn's
+    last answer; a SUMMARY entry's answer is its `_src_sub_seq_last`. The file
+    is kept in the session folder, so asking again is free (X-Speech-Cached)."""
+    data = data or TurnSpeechRequest()
+    sess = _session_or_404(session_id)
+    turn = _require_seq(sess, seq)
+    sub_seq = data.sub_seq
+    if not sub_seq:
+        answers = [k for k, v in turn.items()
+                   if k != "SETTING" and ((v or {}).get("setting") or {}).get("type") == "LLM"]
+        if not answers:
+            raise HTTPException(status_code=404, detail=f"seq={seq} has no answer to read aloud")
+        sub_seq = max(answers, key=lambda k: int(k) if str(k).isdigit() else -1)
+    result = _speech_or_error(dmsp.speak_turn, session_id, seq, sub_seq, engine_name=data.engine or None, session=sess)
+    return _speech_response(result)
+
+
+@app.post("/speech")
+def speak_text(data: SpeechRequest):
+    """WAV of any text read aloud in an agent's voice, or a persona's
+    (persona_id). Reference sections, citations and Markdown are left out."""
+    agent_file = dma.resolve_agent_file(data.agent_file or "")
+    if not agent_file or not os.path.isfile(os.path.join(dma.agent_folder_path, agent_file)):
+        raise HTTPException(status_code=404, detail=f"Agent file not found: {data.agent_file}")
+    result = _speech_or_error(dmsp.speak_text, data.agent_file, data.text,
+                              persona_id=data.persona_id, engine_name=data.engine or None)
+    return _speech_response(result)
+
+
 class SessionRename(BaseModel):
     name: str
 
@@ -1794,6 +1859,7 @@ def get_engine_list(agent_file: str):
         "agent_file": agent_file,
         "LLM": {"default": default_llm, "engines": llm_engines},
         "IMAGEGEN": {"default": default_imagegen, "engines": imagegen_engines},
+        "TTS": {"default": dmsp.default_engine_name(agent_data), "engines": list(dmsp.tts_engines(agent_data))},
     }
 
 # Everything the WebUI chat sidebar offers for this agent, in one call:

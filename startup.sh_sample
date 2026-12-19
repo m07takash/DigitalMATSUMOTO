@@ -22,5 +22,10 @@ done
 # Start FastAPI on port 8899
 nohup gunicorn -w 2 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8899 DigiM_API:app --timeout 600 --graceful-timeout 600 --keep-alive 5 --capture-output --log-level debug >> /var/log/digim_api.log 2>&1 &
 
+# --server.fileWatcherType none: if .streamlit/config.toml or the source is
+# rewritten while the app runs, Streamlit reloads its config and can deadlock,
+# leaving the site unresponsive. File watching is therefore off; restart the
+# app to pick up code changes.
+
 # Start the main Streamlit app (WebDigiMatsuAgent.py) in the foreground (container PID 1)
-exec streamlit run WebDigiMatsuAgent.py --server.port 8501 --server.address 0.0.0.0 --browser.gatherUsageStats false
+exec streamlit run WebDigiMatsuAgent.py --server.port 8501 --server.address 0.0.0.0 --browser.gatherUsageStats false --server.fileWatcherType none

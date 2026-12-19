@@ -157,10 +157,16 @@ def _get_bedrock_client(timeout=None, endpoint=None, region=None):
 
 
 def _get_gemini_client():
-    if "gemini" not in _clients:
+    client = _clients.get("gemini")
+    if client is None:
         from google import genai
-        _clients["gemini"] = genai.Client(api_key=gemini_api_key)
-    return _clients["gemini"]
+        # setdefault, not assignment: when two threads create it at once, the
+        # one overwritten is garbage-collected and genai.Client.__del__ closes
+        # the HTTP client the other thread's request is still using ("Cannot
+        # send a request, as the client has been closed"). The spare made by
+        # setdefault is never handed out.
+        client = _clients.setdefault("gemini", genai.Client(api_key=gemini_api_key))
+    return client
 
 def _get_anthropic_client():
     if "anthropic" not in _clients:
@@ -1087,6 +1093,36 @@ def generate_image_dalle(prompt, system_prompt, model, memories=[], image_paths=
     completion = img_files
 
     yield prompt_str, response, completion
+
+
+# Speech (ENGINE.TTS). A generate_speech_* function takes the text, the engine
+# entry and the voice (PERSONALITY.VOICE as resolved by DigiM_Speech) and
+# returns (audio bytes, mime type); DigiM_Speech splits long text, joins the
+# pieces and caches the file. Another provider is another function here.
+def generate_speech_gemini(text, model, voice=None):
+    """Gemini TTS with a prebuilt voice (VOICE.VOICE_NAME, else
+    PARAMETER.voice_name). VOICE.STYLE is not sent: gemini-3.8-flash-tts takes
+    no system instruction, and a style written into the text was read aloud
+    with it in most tries."""
+    from google.genai import types
+    voice = voice or {}
+    params = dict(model.get("PARAMETER") or {})
+    voice_name = voice.get("VOICE_NAME") or params.pop("voice_name", None) or "Kore"
+    params.pop("voice_name", None)
+    timeout = model.get("TIMEOUT") or 60
+    response = _get_gemini_client().models.generate_content(
+        model=model["MODEL"],
+        contents=_sanitize_text(text),
+        config=types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name))),
+            http_options=types.HttpOptions(timeout=int(timeout * 1000)),
+            **params,
+        ),
+    )
+    part = response.candidates[0].content.parts[0].inline_data
+    return part.data, part.mime_type or ""
 
 
 # Image generation on a provider that speaks the OpenAI Images API (Meta Muse

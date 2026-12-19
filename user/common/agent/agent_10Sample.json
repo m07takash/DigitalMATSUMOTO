@@ -59,7 +59,10 @@
         "LANGUAGE": "Japanese",
         "SPEAKING_STYLE": "Polite",
         "CHARACTER": "Sample_Eight.txt",
-        "ICON": "Sample_Eight_icon.png"
+        "ICON": "Sample_Eight_icon.png",
+        "VOICE": {
+            "VOICE_NAME": "ja-jp-advisor-3"
+        }
     },
     "ENGINE": {
         "LLM": {
@@ -113,6 +116,21 @@
                 "NAME": "Gemini-4-neon",
                 "FUNC_NAME": "generate_response_T_gemini",
                 "MODEL": "gemini-4-neon",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Gemini-Helium": {
+                "NAME": "Gemini-Helium",
+                "FUNC_NAME": "generate_response_T_gemini",
+                "MODEL": "gemini-helium",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -279,6 +297,21 @@
                     "digest": "Y"
                 },
                 "ACTIVE": true
+            }
+        },
+        "TTS": {
+            "DEFAULT": "Gemini-TTS",
+            "Gemini-TTS": {
+                "NAME": "Gemini-TTS",
+                "FUNC_NAME": "generate_speech_gemini",
+                "MODEL": "gemini-3.8-flash-tts",
+                "PARAMETER": {}
+            },
+            "Gemini-TTS-Lite": {
+                "NAME": "Gemini-TTS-Lite",
+                "FUNC_NAME": "generate_speech_gemini",
+                "MODEL": "gemini-3.8-flash-lite-tts",
+                "PARAMETER": {}
             }
         }
     },

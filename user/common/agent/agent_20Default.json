@@ -94,25 +94,6 @@
                 },
                 "ACTIVE": true
             },
-            "Muse-Ember": {
-                "NAME": "Muse-Ember",
-                "FUNC_NAME": "generate_response_T_openai_compatible",
-                "MODEL": "muse-ember-1.1",
-                "BASE_URL": "https://api.meta.ai/v1",
-                "API_KEY_ENV": "META_MODEL_API_KEY",
-                "PARAMETER": {
-                    "reasoning_effort": "medium"
-                },
-                "TOKENIZER": "tiktoken",
-                "MEMORY": {
-                    "limit": 10000,
-                    "role": "both",
-                    "priority": "latest",
-                    "similarity_logic": "cosine",
-                    "digest": "Y"
-                },
-                "ACTIVE": true
-            },
             "Gemini-4-Carbon": {
                 "NAME": "Gemini-4-Carbon",
                 "FUNC_NAME": "generate_response_T_gemini",
@@ -132,6 +113,21 @@
                 "NAME": "Gemini-4-neon",
                 "FUNC_NAME": "generate_response_T_gemini",
                 "MODEL": "gemini-4-neon",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Gemini-Helium": {
+                "NAME": "Gemini-Helium",
+                "FUNC_NAME": "generate_response_T_gemini",
+                "MODEL": "gemini-helium",
                 "PARAMETER": {},
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
@@ -199,6 +195,25 @@
                 "FUNC_NAME": "generate_response_T_gpt",
                 "MODEL": "gpt-6-luna",
                 "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Muse-Ember": {
+                "NAME": "Muse-Ember",
+                "FUNC_NAME": "generate_response_T_openai_compatible",
+                "MODEL": "muse-ember-1.1",
+                "BASE_URL": "https://api.meta.ai/v1",
+                "API_KEY_ENV": "META_MODEL_API_KEY",
+                "PARAMETER": {
+                    "reasoning_effort": "medium"
+                },
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
                     "limit": 10000,
@@ -317,6 +332,21 @@
                     "digest": "Y"
                 },
                 "ACTIVE": true
+            }
+        },
+        "TTS": {
+            "DEFAULT": "Gemini-TTS",
+            "Gemini-TTS": {
+                "NAME": "Gemini-TTS",
+                "FUNC_NAME": "generate_speech_gemini",
+                "MODEL": "gemini-3.8-flash-tts",
+                "PARAMETER": {}
+            },
+            "Gemini-TTS-Lite": {
+                "NAME": "Gemini-TTS-Lite",
+                "FUNC_NAME": "generate_speech_gemini",
+                "MODEL": "gemini-3.8-flash-lite-tts",
+                "PARAMETER": {}
             }
         }
     },
