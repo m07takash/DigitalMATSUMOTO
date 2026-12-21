@@ -1089,10 +1089,12 @@ def _render_token_usage_tab(v2: dict):
         _add("Embedding", "", _embed_model, _emb_total, 0, note="estimated")
 
     for _ag in ((v2.get("prompt") or {}).get("agent_search") or []):
+        _ag_p = _ag.get("personas") or []
         _add(f"AgentSearch ({_ag.get('rag_name', '')})",
              _ag.get("agent_file", ""),
              "(see child turn)",
-             0, _ag.get("response_tokens", 0))
+             0, _ag.get("response_tokens", 0),
+             note=(f"{len(_ag_p)} personas: " + ", ".join(x.get("persona_name", "?") for x in _ag_p)) if _ag_p else "")
 
     for _fn in ((v2.get("prompt") or {}).get("function_search") or []):
         _add(f"FunctionSearch ({_fn.get('rag_name', '')})",

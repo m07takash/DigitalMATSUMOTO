@@ -2511,9 +2511,17 @@ Runs a target agent (including self) through `DigiMatsuExecute_Practice` and pul
 | `OVERWRITE_ITEMS` | Overrides for the child agent's `HABIT` / `PERSONALITY` / ... |
 | `ADD_KNOWLEDGE` | Extra RAG blocks injected into the child's KNOWLEDGE |
 | `SITUATION` | `TIME` / `SITUATION` passed to the child |
+| `HABIT` | Habit the child runs; Thinking and magic words cannot switch it (e.g. `"DEFAULT"`) |
+| `PERSONAS` | For an agent that answers through personas (The Round, for example): `"DEFAULT"` (the target's `EXECUTION_DEFAULTS.PERSONAS_SELECTED`), `"ALL"` (everyone in the ORG) or a list of persona_ids / names. **Without it, as before, only the target agent itself answers** |
+| `ORG` | ORG the personas are taken from (default: the target's first ORG) |
+| `MAX_PERSONAS` | Upper bound on how many personas the target's PersonaSelector picks, when its practice has a `PERSONAS: "THINKING"` step |
+| `INSTRUCTION` | Text added after the child's question as `[追加指示]` (e.g. a 400-character limit per member). The child's knowledge search uses the question alone |
 | `CHUNK_TEMPLATE` placeholders | `{rag_name} {agent_name} {agent_file} {query} {response} {response_tokens}` |
+| `PERSONA_CHUNK_TEMPLATE` (outside `DATA`) | Format of one persona's answer, default `【{persona_name}】\n{response}\n\n`; all of them joined fill `{response}` |
 
-**The child's input/output is NOT saved to chat history** (effect of `MEMORY_SAVE: false`). Instead, it's logged into the parent turn's `prompt.agent_search` field (alongside `thinking` / `web_search`) so you can trace it from the Detail Info panel.
+**When personas answer**: a practice's persona step streams none of the answers (it only hands the next step a merged text), so AgentSearch takes each answer separately and lists them as `【name】statement` in `{response}`. If the practice ends with a summary step, its text follows under the target agent's name. Knowledge Utility / Reference Knowledge get one chunk per speaker, and Token Usage in Detail lists who answered. The child never releases the parent's session lock (the parent turn is still running). Examples: the BOOK `The Round Second Opinion` in `agent_01DigitalMATSUMOTO.json` (habit `DEFAULT`, `PERSONAS: "DEFAULT"`, `MAX_PERSONAS: 3`, 400 characters each) and the BOOK `Writers Second Opinion` in `agent_10Sample.json` (calls the writers of `agent_11Sample.json`; `ACTIVE: false` by default).
+
+**The child's input/output is NOT saved to chat history** (effect of `MEMORY_SAVE: false`). Instead, it's logged into the parent turn's `prompt.agent_search` field (alongside `thinking` / `web_search`) and the text it brought back is shown in the chat's Detail Information under **[AgentSearch result]** (after the web search result), with the target, habit, instruction, question and who answered. When personas answer, each `【name】` is its own block with its own copy button. The API returns the same in `GET /sessions/{id}/turns/{seq}/detail`.
 
 **FunctionSearch (invoke a tool function)**
 
@@ -2579,7 +2587,7 @@ For a single template agent, you can register **multiple personas** in PostgreSQ
 - The writers' RAG data is merged into one CSV per kind (`user/common/csv/Sample21_Relations.csv` to `Sample25_Works.csv`: relationship graph, experiences, impressions, posts and summaries of their works), with a `persona` column telling the writers apart. Vector entries use `FILTER` (matching `DEFINE_CODE.USER_NAME` against the `persona` column) and the graph uses `SCOPE_TO_SELF`, so each persona only uses its own rows. A persona's `knowledge` lists only the five `Writers_*` entries, so the writers never use Eight's own knowledge.
 - When Eight answers himself (no persona selected), he uses his own knowledge (`Sample01`–`04` and his articles in `Sample10`). His `DEFINE_CODE.USER_NAME` is `駒木乃英人`, so the writers' entries return nothing for him. His articles sit in `KNOWLEDGE` rather than `BOOK`, because `BOOK` is not narrowed per persona.
 - These RAG entries are `active: "N"` (not loaded) in `sample_rags.json`. To use them, set `Y` and run Update RAG Data (embedding charges apply). The relationship graph (`user/common/rag/graph/Sample21_Relations/`) ships already built, so it works without loading.
-- By default the persona selector picks the three writers that best fit the question (`MAX_PERSONAS` / `PERSONAS_SELECTED` in `EXECUTION_DEFAULTS`).
+- The default practice (`HABIT.DEFAULT`) is `practice_52PersonaThinking.json`: the persona selector picks up to three writers who fit the question (`MAX_PERSONAS` / `PERSONAS_SELECTED` in `EXECUTION_DEFAULTS`), they answer, and Eight compares and sums up at the end. Eight's `WRITING` habit (outline → article) is left out so that writing requests go to the writers. 「皆の意見を聞いて」 runs `PERSONA_COMPARE`, where every selected writer answers.
 
 **Targets of persona override (against the template)**:
 - Overridden: `NAME` / `ACT` / `PERSONALITY` (including `character_text` or `character_file`) / `HABIT` (if not `["ALL"]`, filtered by a name whitelist) / `KNOWLEDGE` (if not `["ALL"]`, filtered by `RAG_NAME`) / `DEFINE_CODE`
@@ -2587,6 +2595,7 @@ For a single template agent, you can register **multiple personas** in PostgreSQ
 
 **Parallel execution / memory control**:
 - Select multiple personas in the WebUI sidebar -> on send, run in parallel via `ThreadPoolExecutor` (limit `MAX_PARALLEL_PERSONAS`)
+- **But if any one of the agent's habits has a persona step (a chain `PERSONAS`), personas only run inside the practice that has it.** If Thinking (or anything else) then picks a practice without a persona step (e.g. `WRITING`), the selected personas are not used and only the agent itself answers. To have the personas answer, point `HABIT.DEFAULT` at a practice with a persona step (`practice_00Default.json`, `practice_52PersonaThinking.json` and so on), and keep habits without one only for what the agent itself should handle
 - Each sub_seq run in parallel is automatically assigned `setting.memory_flg="N"`. Answers given by a chain's `PERSONAS` enter the next turn's conversation memory (`get_memory`) **labelled with the speaker's name** (see "Speakers in conversation memory" below). A turn that ran a whole practice without `PERSONAS` in parallel stays out of memory through the turn's `MEMORY_FLG="N"`. The display remains either way
 - If the "Include Query" checkbox is ON, the full responses of each persona are embedded at **the head of the user input on the next turn** (no effect on RAG query generation)
 

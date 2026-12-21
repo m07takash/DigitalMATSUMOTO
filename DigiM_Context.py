@@ -1343,6 +1343,44 @@ def _build_page_breadcrumb(page_id, pages_map):
 #   OVERWRITE_ITEMS  — overrides for target agent (HABIT/PERSONALITY/...) — same shape as overwrite_items
 #   ADD_KNOWLEDGE    — extra RAG entries injected into the child's KNOWLEDGE (BOOK injection style)
 #   SITUATION        — TIME/SITUATION dict for the child
+#   HABIT            — habit the child runs (Thinking and magic words cannot switch it)
+#   PERSONAS         — "DEFAULT" (the target's EXECUTION_DEFAULTS.PERSONAS_SELECTED), "ALL"
+#                      (everyone in the ORG) or a list of persona_ids / names. Unset: the
+#                      target agent answers by itself, as before.
+#   ORG              — ORG the personas are taken from (default: the target's first ORG)
+#   MAX_PERSONAS     — how many of them the target's PersonaSelector may pick
+#   INSTRUCTION      — added to the question the child answers (e.g. a length limit);
+#                      the child's knowledge search still uses the question alone
+def _agent_search_personas(rd, target_agent_file, target_agent_data):
+    """(personas, org) the child Practice runs with. A bare Practice call has no
+    persona list and no ORG, so a persona agent (The Round) would answer as its
+    template agent alone."""
+    want = rd.get("PERSONAS")
+    if not want:
+        return [], None
+    orgs = target_agent_data.get("ORG") or []
+    org = rd.get("ORG") or (orgs[0] if orgs and isinstance(orgs[0], dict) else None)
+    if not org:
+        logger.warning(f"AgentSearch: {target_agent_file} has no ORG; PERSONAS ignored")
+        return [], None
+    import DigiM_AgentPersona as dap
+    try:
+        candidates = dap.find_personas_by_org(
+            org, template_agent=target_agent_file,
+            persona_files=target_agent_data.get("PERSONA_FILES") or None,
+            source=target_agent_data.get("PERSONA_SOURCE"))
+    except Exception as e:
+        logger.warning(f"AgentSearch: personas of {target_agent_file} not read: {e}")
+        return [], org
+    if isinstance(want, str) and want.upper() == "ALL":
+        return candidates, org
+    if isinstance(want, str) and want.upper() == "DEFAULT":
+        ids = set(dap.initial_persona_ids(target_agent_data, candidates))
+        return ([p for p in candidates if p.get("persona_id") in ids] or candidates), org
+    names = {str(w).strip() for w in (want if isinstance(want, list) else [want])}
+    return [p for p in candidates if p.get("persona_id") in names or p.get("name") in names], org
+
+
 def select_rag_agent_search(query, rag, exec_info):
     import DigiM_Execute as _dme_as  # late import to dodge the import cycle
     rag_context = ""
@@ -1400,19 +1438,35 @@ def select_rag_agent_search(query, rag, exec_info):
         state["calls"] = state.get("calls", 0) + 1
         current_idx = state["calls"]
 
+        try:
+            target_agent_data = dmu.read_json_file(target_agent_file, agent_folder_path) or {}
+        except Exception:
+            target_agent_data = {}
+        agent_name = (target_agent_data.get("NAME")
+                      or target_agent_data.get("DISPLAY_NAME") or target_agent_file)
+
         # Compose child execution
         child_exec = dict(_SAFE_EXEC_DEFAULTS)
         for _k, _v in (rd.get("EXECUTION") or {}).items():
             child_exec[_k] = _v
+        for _k in ("HABIT", "MAX_PERSONAS"):
+            if rd.get(_k) not in (None, ""):
+                child_exec[_k] = rd[_k]
         # The shared counter dict is passed BY REFERENCE so the child's
         # nested AgentSearches keep incrementing the same value.
         child_exec["_AGENT_SEARCH_STATE"] = state
-        # Parent already owns the session lock; child must not try to reclaim it.
+        # Parent already owns the session lock; the child must neither reclaim
+        # it nor release it when it finishes (the parent turn is still running).
         child_exec["_PRE_LOCKED"] = True
+        child_exec["_NO_UNLOCK"] = True
 
         overwrite_items = rd.get("OVERWRITE_ITEMS") or {}
         add_knowledge = rd.get("ADD_KNOWLEDGE") or []
         situation = rd.get("SITUATION") or {"TIME": "", "SITUATION": ""}
+        personas, org = _agent_search_personas(rd, target_agent_file, target_agent_data)
+        child_query = query
+        if rd.get("INSTRUCTION"):
+            child_query = f"{query}\n\n[追加指示]\n{rd['INSTRUCTION']}"
 
         # Run the child Practice and concat its streamed chunks
         response_text = ""
@@ -1420,8 +1474,10 @@ def select_rag_agent_search(query, rag, exec_info):
         try:
             for _y in _dme_as.DigiMatsuExecute_Practice(
                 service_info, user_info, session_id, session_name,
-                target_agent_file, query, [], situation,
+                target_agent_file, child_query, [], situation,
                 overwrite_items, add_knowledge, child_exec,
+                in_rag_query_text=query if child_query != query else "",
+                in_personas=personas or None, in_org=org,
             ):
                 if isinstance(_y, tuple) and len(_y) >= 3:
                     _chunk = _y[2]
@@ -1431,13 +1487,24 @@ def select_rag_agent_search(query, rag, exec_info):
             logger.warning(f"AgentSearch execution error ({target_agent_file}): {e}")
             response_text = f"[AgentSearch error] {type(e).__name__}: {e}"
 
-        # Look up the target's display name for templates / logs
-        try:
-            target_agent_data = dmu.read_json_file(target_agent_file, agent_folder_path) or {}
-            agent_name = (target_agent_data.get("NAME")
-                          or target_agent_data.get("DISPLAY_NAME") or target_agent_file)
-        except Exception:
-            agent_name = target_agent_file
+        # Persona steps hand back each answer (the Practice streams none of
+        # them), so the context says who said what; a closing step's text
+        # (e.g. a summary by the template agent) follows under its own name.
+        persona_results = [r for r in (child_exec.get("_PERSONA_RESULTS") or []) if (r.get("text") or "").strip()]
+        pieces = [(r.get("persona_name") or "?", r.get("persona_id") or "", r["text"].strip()) for r in persona_results]
+        if pieces and response_text.strip():
+            pieces.append((agent_name, "", response_text.strip()))
+        if not pieces:
+            pieces = [(agent_name, "", response_text)]
+        speaker_template = rag.get("PERSONA_CHUNK_TEMPLATE", "【{persona_name}】\n{response}\n\n")
+        if persona_results:
+            combined = ""
+            for name, _pid, text in pieces:
+                try:
+                    combined += speaker_template.format(persona_name=name, response=text)
+                except (KeyError, IndexError):
+                    combined += f"【{name}】\n{text}\n\n"
+            response_text = combined.rstrip("\n")
 
         chunk_template = rag.get(
             "CHUNK_TEMPLATE",
@@ -1464,55 +1531,62 @@ def select_rag_agent_search(query, rag, exec_info):
         # Augment so Analytics Result - Knowledge Utility can score this chunk.
         log_template = _augment_log_template(log_template)
 
-        # Embed the child response and the query for the similarity_Q signal.
-        # If embedding fails we degrade gracefully: emit a legacy string log
-        # entry (no analytics for this chunk) instead of crashing the turn.
-        chunk_vec, sim_Q = None, 0.0
+        # One chunk per speaker, so Knowledge Utility and Reference Knowledge
+        # can tell which member's answer the reply drew on. Embedding the
+        # query once; if embedding fails we degrade to a legacy string log
+        # entry (no analytics for that chunk) instead of crashing the turn.
         try:
             _qv = dmu.embed_text(query)
-            _cv = dmu.embed_text(response_text) if response_text else None
-            if _qv and _cv:
-                chunk_vec = _cv
-                sim_Q = round(dmu.calculate_similarity_vec(_qv, _cv, "Cosine"), 3)
         except Exception as _e:
-            logger.warning(f"AgentSearch chunk embedding failed ({target_agent_file}): {_e}")
-
-        if chunk_vec is not None:
-            rag_selected.append({
-                "rag_name":  rag.get("RAG_NAME", ""),
-                "rag":       rag.get("RAG_NAME", ""),
-                "bucket":    "AgentSearch",
-                "DB":        "AgentSearch",
-                "id":        target_agent_file,
-                "ID":        target_agent_file,
-                "title":     agent_name,
-                "agent_name": agent_name,
-                "agent_file": target_agent_file,
-                "query":     query,
-                "response":  response_text,
-                "response_tokens": len(response_text),
-                "category":  agent_name,
-                "value_text": response_text,
-                "vector_data_value_text": chunk_vec,
-                "similarity_prompt": sim_Q,
-                "query_mode": "NORMAL",
-                "QUERY_MODE": "NORMAL",
-                "query_seq":  "0",
-                "QUERY_SEQ":  "0",
-                "log_format": log_template,
-            })
-        else:
-            # Fallback: render the template directly (no similarity → no analytics row)
+            _qv = None
+            logger.warning(f"AgentSearch query embedding failed ({target_agent_file}): {_e}")
+        for name, pid, text in pieces:
+            chunk_vec, sim_Q = None, 0.0
             try:
-                _legacy = rag.get("LOG_TEMPLATE",
-                    "'rag':'{rag_name}', 'agent':'{agent_name}', 'tokens':'{response_tokens}'").format(
-                        rag_name=rag.get("RAG_NAME", ""),
-                        agent_name=agent_name,
-                        agent_file=target_agent_file,
-                        response_tokens=len(response_text))
-            except (KeyError, IndexError):
-                _legacy = f"rag={rag.get('RAG_NAME', '')}, agent={agent_name}"
-            rag_selected.append(_legacy)
+                _cv = dmu.embed_text(text) if (text and _qv) else None
+                if _qv and _cv:
+                    chunk_vec = _cv
+                    sim_Q = round(dmu.calculate_similarity_vec(_qv, _cv, "Cosine"), 3)
+            except Exception as _e:
+                logger.warning(f"AgentSearch chunk embedding failed ({target_agent_file}): {_e}")
+            chunk_id = f"{target_agent_file}#{pid}" if pid else target_agent_file
+            title = f"{agent_name} / {name}" if (persona_results and name != agent_name) else agent_name
+            if chunk_vec is not None:
+                rag_selected.append({
+                    "rag_name":  rag.get("RAG_NAME", ""),
+                    "rag":       rag.get("RAG_NAME", ""),
+                    "bucket":    "AgentSearch",
+                    "DB":        "AgentSearch",
+                    "id":        chunk_id,
+                    "ID":        chunk_id,
+                    "title":     title,
+                    "agent_name": name,
+                    "agent_file": target_agent_file,
+                    "query":     query,
+                    "response":  text,
+                    "response_tokens": len(text),
+                    "category":  agent_name,
+                    "value_text": text,
+                    "vector_data_value_text": chunk_vec,
+                    "similarity_prompt": sim_Q,
+                    "query_mode": "NORMAL",
+                    "QUERY_MODE": "NORMAL",
+                    "query_seq":  "0",
+                    "QUERY_SEQ":  "0",
+                    "log_format": log_template,
+                })
+            else:
+                # Fallback: render the template directly (no similarity → no analytics row)
+                try:
+                    _legacy = rag.get("LOG_TEMPLATE",
+                        "'rag':'{rag_name}', 'agent':'{agent_name}', 'tokens':'{response_tokens}'").format(
+                            rag_name=rag.get("RAG_NAME", ""),
+                            agent_name=name,
+                            agent_file=target_agent_file,
+                            response_tokens=len(text))
+                except (KeyError, IndexError):
+                    _legacy = f"rag={rag.get('RAG_NAME', '')}, agent={name}"
+                rag_selected.append(_legacy)
 
         # Stash the full detail so the parent turn can persist it under
         # `prompt.agent_search` (similar to thinking_log / web_search_log).
@@ -1522,8 +1596,12 @@ def select_rag_agent_search(query, rag, exec_info):
             "agent_file": target_agent_file,
             "agent_name": agent_name,
             "query": query,
+            "instruction": rd.get("INSTRUCTION", ""),
+            "habit": rd.get("HABIT", ""),
             "response": response_text,
             "response_tokens": len(response_text),
+            "personas": [{"persona_id": r.get("persona_id", ""), "persona_name": r.get("persona_name", ""),
+                          "text": r.get("text", "")} for r in persona_results],
             "timestamp": ts_begin,
         })
 

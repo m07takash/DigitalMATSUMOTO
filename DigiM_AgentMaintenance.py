@@ -300,10 +300,33 @@ def _check_rag(data, errors, warns):
                 elif ret == "AgentSearch" and not os.path.isfile(
                         os.path.join(_folder(), dma.resolve_agent_file(d.get("AGENT_FILE")) or "")):
                     warns.append(f"{w}.DATA: agent {d.get('AGENT_FILE')!r} does not exist")
+                elif ret == "AgentSearch":
+                    _check_agent_search_data(w, d, errors, warns)
             if ret == "Vector":
                 miss = [k for k in dma._VECTOR_EXPECTED_KEYS if k not in e]
                 if miss:
                     warns.append(f"{w}: missing {', '.join(miss)} (defaults are used)")
+
+
+def _check_agent_search_data(w, d, errors, warns):
+    try:
+        target = dma._read_agent_json(dma.resolve_agent_file(d.get("AGENT_FILE")))
+    except Exception:
+        return
+    habit = d.get("HABIT")
+    if habit and habit not in (target.get("HABIT") or {}):
+        errors.append(f"{w}.DATA.HABIT: {habit!r} is not a habit of {d.get('AGENT_FILE')}")
+    mp = d.get("MAX_PERSONAS")
+    if mp is not None and (not isinstance(mp, int) or isinstance(mp, bool) or mp < 1):
+        errors.append(f"{w}.DATA.MAX_PERSONAS: must be an integer of 1 or more")
+    want = d.get("PERSONAS")
+    if want is not None:
+        if not (isinstance(want, list) or (isinstance(want, str) and want.upper() in ("DEFAULT", "ALL"))):
+            errors.append(f"{w}.DATA.PERSONAS: \"DEFAULT\", \"ALL\" or a list of persona_ids / names")
+        elif not (d.get("ORG") or target.get("ORG")):
+            warns.append(f"{w}.DATA.PERSONAS: {d.get('AGENT_FILE')} has no ORG, so no persona answers")
+    if d.get("INSTRUCTION") is not None and not isinstance(d.get("INSTRUCTION"), str):
+        errors.append(f"{w}.DATA.INSTRUCTION: must be text")
 
 
 def _check_skill(data, errors, warns):

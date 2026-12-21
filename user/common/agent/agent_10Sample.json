@@ -488,7 +488,7 @@
             "FANOUT_LIMIT": 5,
             "DOMAIN_BONUS": 1.3,
             "PROPS_LIMIT": 5,
-            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・取材テーマのつながりです。\n",
+            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・取材テーマのつながりです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': 'Graph', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'relation': '{relation}', 'text_short': '{text_short}'",
             "ACTIVE": true
         },
@@ -514,7 +514,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたが幼少期から積み重ねてきた人生と仕事の経験です。\n",
+            "HEADER_TEMPLATE": "以下はあなたが幼少期から積み重ねてきた人生と仕事の経験です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{category}){title}：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 2500,
@@ -551,7 +551,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下は取材や旅の中であなたの印象に強く残ったものです。\n",
+            "HEADER_TEMPLATE": "以下は取材や旅の中であなたの印象に強く残ったものです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{place}){subject}：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 2000,
@@ -587,7 +587,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたがこれまで書き散らしてきたつぶやきやぼやきです。\n",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで書き散らしてきたつぶやきやぼやきです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{media}){value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 1500,
@@ -962,7 +962,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたが過去に書いた記事の要旨です。\n",
+            "HEADER_TEMPLATE": "以下はあなたが過去に書いた記事の要旨です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{publisher}／{theme})「{title}」：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 4000,
@@ -986,6 +986,35 @@
             "MAX_PAGES": 10,
             "DISTANCE_LOGIC": "PageIndex",
             "ACTIVE": true
+        },
+        {
+            "RAG_NAME": "Writers Second Opinion",
+            "PURPOSE": "文章の構成・表現・切り口について、脚本家・コラムニスト・小説家・スピーチライターなど、別の書き手の意見をもらった方が良いときに参照する。雑談・事実の確認・システムに関する質問では使わない。",
+            "RETRIEVER": "AgentSearch",
+            "DATA": [
+                {
+                    "DATA_TYPE": "AGENT_SEARCH",
+                    "AGENT_FILE": "agent_11Sample.json",
+                    "HABIT": "DEFAULT",
+                    "PERSONAS": "DEFAULT",
+                    "MAX_PERSONAS": 3,
+                    "INSTRUCTION": "各書き手は400字以内で答えてください。",
+                    "EXECUTION": {
+                        "INSERT_CITATIONS": false
+                    },
+                    "OVERWRITE_ITEMS": {},
+                    "ADD_KNOWLEDGE": [],
+                    "SITUATION": {
+                        "TIME": "",
+                        "SITUATION": ""
+                    }
+                }
+            ],
+            "HEADER_TEMPLATE": "【書き手サロンの意見】以下は書き手サロンの書き手に同じ質問をしたときの回答です（【】内が発言者）。あなた（エイト）の意見ではないので、取り入れるときは誰の見解かが分かる形で、他者の見解として扱ってください。\n",
+            "CHUNK_TEMPLATE": "{response}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'agent':'{agent_name}', 'tokens':'{response_tokens}'",
+            "TEXT_LIMITS": 3000,
+            "ACTIVE": false
         }
     ]
 }

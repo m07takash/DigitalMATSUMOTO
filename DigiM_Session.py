@@ -1823,6 +1823,28 @@ class DigiMSession:
                             url_link = url.get("url") or ""
                             chat_detail_info += f"{url_title}({url_date}){url_link}\n"
 
+            # What AgentSearch brought back (KNOWLEDGE or a BOOK Thinking picked).
+            # The [RAG context] line only names the call, so the text itself is
+            # listed here, as the web search result is above.
+            _ag_logs = chat_history_dict_seq.get("prompt", {}).get("agent_search") or []
+            if _ag_logs:
+                chat_detail_info += "\n[AgentSearch result]\n"
+                for _ag in _ag_logs:
+                    chat_detail_info += (f"RAG: {_ag.get('rag_name', '')} / Agent: {_ag.get('agent_name', '')}"
+                                         f" ({_ag.get('agent_file', '')})\n")
+                    if _ag.get("habit"):
+                        chat_detail_info += "Habit: " + str(_ag["habit"]) + "\n"
+                    if _ag.get("instruction"):
+                        chat_detail_info += "Instruction: " + str(_ag["instruction"]) + "\n"
+                    if _ag.get("timestamp"):
+                        chat_detail_info += "Time: " + str(_ag["timestamp"]) + "\n"
+                    chat_detail_info += "Query: " + str(_ag.get("query", "")).replace("$", "＄") + "\n"
+                    _ag_p = _ag.get("personas") or []
+                    if _ag_p:
+                        chat_detail_info += (f"Personas: {len(_ag_p)} ("
+                                             + ", ".join(str(x.get("persona_name", "?")) for x in _ag_p) + ")\n")
+                    chat_detail_info += str(_ag.get("response", "")).replace("$", "＄").rstrip() + "\n\n"
+
             # Display user memory (injected context)
             _um_ctx = chat_history_dict_seq.get("prompt", {}).get("user_memory_context") or ""
             _um_used = chat_history_dict_seq.get("response", {}).get("reference", {}).get("user_memory") or []

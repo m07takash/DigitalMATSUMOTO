@@ -2401,7 +2401,12 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
         # Habit selection: prefer the Thinking output if available; otherwise judge by Magic Word
         _targets = in_execution.get("THINKING_TARGETS", {})
         habit = "DEFAULT"
-        if thinking_result and _targets.get("habit", True) and "habit" in thinking_result and thinking_result["habit"] in agent.habit:
+        # A caller that runs this agent for its own purpose (AgentSearch) names
+        # the habit; neither Thinking nor a magic word may switch it.
+        _forced_habit = in_execution.get("HABIT")
+        if isinstance(_forced_habit, str) and _forced_habit in agent.habit:
+            habit = _forced_habit
+        elif thinking_result and _targets.get("habit", True) and "habit" in thinking_result and thinking_result["habit"] in agent.habit:
             habit = thinking_result["habit"]
         elif cfg["magic_word_use"]:
             habit = agent.set_practice_by_command(user_query)
@@ -2806,6 +2811,13 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
 
                     # Sort by sub_seq (stabilize save order)
                     _persona_responses.sort(key=lambda r: r["sub_seq"])
+                    # A persona step yields only status lines and hands the next step a
+                    # merged text, so a caller that needs who said what (AgentSearch)
+                    # reads the answers from here.
+                    in_execution.setdefault("_PERSONA_RESULTS", []).extend(
+                        {"chain": i, "persona_id": _r.get("persona_id", ""),
+                         "persona_name": _r.get("persona_name", ""), "text": _r.get("text", "")}
+                        for _r in _persona_responses)
 
                     # Attach setting.memory_flg="N" / chain_index / chain_role to each persona sub_seq
                     _seq_str = str(execution["_SEQ_OVERRIDE"])
@@ -3158,7 +3170,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
             dms.save_global_error_log(e, context=_ctx)
         except Exception:
             pass
-        session.save_status("UNLOCKED", error=str(e))
+        if not in_execution.get("_NO_UNLOCK"):
+            session.save_status("UNLOCKED", error=str(e))
         raise e
 
     finally:

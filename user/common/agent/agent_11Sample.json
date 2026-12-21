@@ -463,19 +463,8 @@
             "MAGIC_WORDS": [
                 ""
             ],
-            "PRACTICE": "practice_00Default.json",
+            "PRACTICE": "practice_52PersonaThinking.json",
             "ADD_KNOWLEDGE": []
-        },
-        "WRITING": {
-            "PURPOSE": "記事・原稿・コラムを書いてほしいという依頼。まずアウトラインを箇条書きで立て、そのアウトラインに沿って初稿をドラフトする2ターン構成で応じる。",
-            "MAGIC_WORDS": [
-                "記事を書いて",
-                "原稿を書いて",
-                "記事にして"
-            ],
-            "PRACTICE": "practice_20Writing.json",
-            "ADD_KNOWLEDGE": [],
-            "ACTIVE": true
         },
         "ETHICAL_CHECK": {
             "PURPOSE": "発言・記事・提案に対する倫理的観点でのチェックやリスク洗い出しの依頼。",
@@ -512,15 +501,6 @@
             "PRACTICE": "practice_51PersonaCompare.json",
             "ADD_KNOWLEDGE": [],
             "ACTIVE": true
-        },
-        "PERSONA_THINKING": {
-            "PURPOSE": "複数の書き手の視点を統合して、一つの答えにまとめてほしいという依頼。",
-            "MAGIC_WORDS": [
-                "適任に聞いて"
-            ],
-            "PRACTICE": "practice_52PersonaThinking.json",
-            "ADD_KNOWLEDGE": [],
-            "ACTIVE": true
         }
     },
     "AGENT_SEARCH_MAX_CALLS": 3,
@@ -539,7 +519,7 @@
             "FANOUT_LIMIT": 5,
             "DOMAIN_BONUS": 1.3,
             "PROPS_LIMIT": 5,
-            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・取材テーマのつながりです。\n",
+            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・取材テーマのつながりです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': 'Graph', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'relation': '{relation}', 'text_short': '{text_short}'",
             "ACTIVE": true
         },
@@ -565,7 +545,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたが幼少期から積み重ねてきた人生と仕事の経験です。\n",
+            "HEADER_TEMPLATE": "以下はあなたが幼少期から積み重ねてきた人生と仕事の経験です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{category}){title}：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 2500,
@@ -602,7 +582,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下は取材や旅の中であなたの印象に強く残ったものです。\n",
+            "HEADER_TEMPLATE": "以下は取材や旅の中であなたの印象に強く残ったものです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{place}){subject}：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 2000,
@@ -638,7 +618,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたがこれまで書き散らしてきたつぶやきやぼやきです。\n",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで書き散らしてきたつぶやきやぼやきです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{media}){value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 1500,
@@ -674,7 +654,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたが過去に書いた記事の要旨です。\n",
+            "HEADER_TEMPLATE": "以下はあなたが過去に書いた記事の要旨です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{publisher}／{theme})「{title}」：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 4000,
@@ -695,7 +675,7 @@
             "FANOUT_LIMIT": 5,
             "DOMAIN_BONUS": 1.3,
             "PROPS_LIMIT": 5,
-            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・創作テーマのつながりです。\n",
+            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・創作テーマのつながりです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': 'Graph', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'relation': '{relation}', 'text_short': '{text_short}'",
             "ACTIVE": true,
             "SCOPE_TO_SELF": true,
@@ -734,7 +714,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたがこれまで積み重ねてきた人生と仕事の経験です。\n",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで積み重ねてきた人生と仕事の経験です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{category}){title}：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 2500,
@@ -782,7 +762,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたの印象に強く残った人の言葉・場面・場所です。\n",
+            "HEADER_TEMPLATE": "以下はあなたの印象に強く残った人の言葉・場面・場所です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{place}){subject}：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 2000,
@@ -829,7 +809,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたがこれまで書いてきた短い投稿やつぶやきです。\n",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで書いてきた短い投稿やつぶやきです。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{media}){value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 1500,
@@ -876,7 +856,7 @@
             ],
             "TIMESTAMP": "CREATE_DATE",
             "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたがこれまでに書いた作品の要旨です。\n",
+            "HEADER_TEMPLATE": "以下はあなたがこれまでに書いた作品の要旨です。回答ではそのまま引用・列挙せず、考え方や感覚のエッセンスとして使ってください。\n",
             "CHUNK_TEMPLATE": "・({timestamp}／{publisher}／{theme})「{title}」：{value_text}\n\n",
             "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
             "TEXT_LIMITS": 4000,
