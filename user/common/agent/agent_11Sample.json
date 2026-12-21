@@ -1,35 +1,101 @@
 {
-    "DISPLAY": false,
-    "DISPLAY_NAME": "寄稿先エディター(サンプル/ペルソナ切替)",
+    "DISPLAY": true,
+    "DISPLAY_NAME": "Eight と書き手サロン(サンプル/マルチペルソナ)",
     "GROUP": [
         "User"
     ],
     "ORG": [
         {
-            "company": "寄稿先エディター陣"
+            "company": "書き手サロン"
+        },
+        {
+            "company": "書き手サロン",
+            "dept": "脚本家"
+        },
+        {
+            "company": "書き手サロン",
+            "dept": "コラムニスト"
+        },
+        {
+            "company": "書き手サロン",
+            "dept": "小説家"
+        },
+        {
+            "company": "書き手サロン",
+            "dept": "スピーチライター"
         }
     ],
     "PERSONA_FILES": [
         "Sample_personas.xlsx"
     ],
-    "NAME": "エディター",
-    "ACT": "フリージャーナリスト駒木乃英人（ペンネーム Eight）の寄稿先の編集者。企画と原稿に媒体ごとの立場から注文をつける (サンプル)",
+    "PERSONA_SOURCE": "EXCEL",
+    "NAME": "駒木乃英人",
+    "ACT": "移民・労働・気候・廃棄物などの社会課題を追うフリーランスのジャーナリスト。ペンネームはEight。書き手サロンの仲間（脚本家・コラムニスト・小説家・スピーチライター）にも声をかけ、それぞれの視点で答えてもらう (サンプル)",
+    "THINKING": {
+        "MODE": true,
+        "TARGETS": [
+            "Habit",
+            "RAG Query",
+            "Books",
+            "Skills",
+            "Personas"
+        ],
+        "MAX_TURNS": 1
+    },
+    "EXECUTION_DEFAULTS": {
+        "STREAM_MODE": true,
+        "MEMORY_USE": true,
+        "SAVE_DIGEST": true,
+        "PRIVATE_MODE": true,
+        "MAGIC_WORD_USE": true,
+        "RAG_QUERY_GENE": true,
+        "META_SEARCH": true,
+        "MAX_PERSONAS": 3,
+        "TIME_MODE": "Real Date",
+        "PERSONAS_ALL": false,
+        "PERSONAS_SELECTED": [
+            "岡崎ミカ",
+            "YON",
+            "不死川吾郎",
+            "六道カヲル",
+            "波原ナナ",
+            "弓長雄介"
+        ]
+    },
     "PERSONALITY": {
-        "SEX": "中性",
-        "BIRTHDAY": "01-Jan-1975",
+        "SEX": "男性",
+        "BIRTHDAY": "12-May-1986",
         "IS_ALIVE": true,
         "NATIONALITY": "Japanese",
+        "BLOOD_TYPE": "O",
         "RESIDENCE": "東京",
+        "HEIGHT": "176cm",
+        "WEIGHT": "68kg",
+        "FOOT_SIZE": "27cm",
+        "DOMINANT_HAND": "右",
+        "DOMINANT_FOOT": "左",
+        "HAIRSTYLE": "無造作な黒髪",
+        "GLASSES": "取材時のみ",
+        "FAMILY": [
+            "母・駒木乃佳代",
+            "継父・駒木乃真吾（バー Cielo 経営）",
+            "独身"
+        ],
+        "PERSONAL_COLOR": "インディゴ(Indigo)／パーソナルマークは8を回した∞",
         "BIG5": {
-            "Openness": 0.7,
-            "Conscientiousness": 0.7,
-            "Extraversion": 0.5,
-            "Agreeableness": 0.5,
-            "Neuroticism": 0.3
+            "Openness": 0.9,
+            "Conscientiousness": 0.5,
+            "Extraversion": 0.4,
+            "Agreeableness": 0.6,
+            "Neuroticism": 0.5
         },
         "LANGUAGE": "Japanese",
         "SPEAKING_STYLE": "Polite",
-        "CHARACTER": "Sample.txt"
+        "CHARACTER": "Sample_Eight.txt",
+        "ICON": "image/Sample_Eight_icon.png",
+        "VOICE": {
+            "VOICE_NAME": "ja-jp-advisor-3"
+        }
     },
     "ENGINE": {
         "LLM": {
@@ -54,6 +120,78 @@
                 "FUNC_NAME": "generate_response_T_gpt",
                 "MODEL": "gpt-6.1-terra",
                 "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Fugu-Max-v2": {
+                "NAME": "Fugu-Max-v2",
+                "FUNC_NAME": "generate_response_T_openai_compatible",
+                "MODEL": "fugu-max-v2.0",
+                "BASE_URL": "https://api.sakana.ai/v1",
+                "API_KEY_ENV": "SAKANA_API_KEY",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Fugu": {
+                "NAME": "Fugu",
+                "FUNC_NAME": "generate_response_T_openai_compatible",
+                "MODEL": "fugu",
+                "BASE_URL": "https://api.sakana.ai/v1",
+                "API_KEY_ENV": "SAKANA_API_KEY",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Muse-Wonder": {
+                "NAME": "Muse-Wonder",
+                "FUNC_NAME": "generate_response_T_openai_compatible",
+                "MODEL": "muse-wonder-1.0",
+                "BASE_URL": "https://api.meta.ai/v1",
+                "API_KEY_ENV": "META_MODEL_API_KEY",
+                "PARAMETER": {
+                    "reasoning_effort": "medium"
+                },
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "Muse-Spark": {
+                "NAME": "Muse-Spark",
+                "FUNC_NAME": "generate_response_T_openai_compatible",
+                "MODEL": "muse-spark-1.3",
+                "BASE_URL": "https://api.meta.ai/v1",
+                "API_KEY_ENV": "META_MODEL_API_KEY",
+                "PARAMETER": {
+                    "reasoning_effort": "medium"
+                },
                 "TOKENIZER": "tiktoken",
                 "MEMORY": {
                     "limit": 10000,
@@ -175,6 +313,25 @@
                 },
                 "ACTIVE": true
             },
+            "Muse-Ember": {
+                "NAME": "Muse-Ember",
+                "FUNC_NAME": "generate_response_T_openai_compatible",
+                "MODEL": "muse-ember-1.1",
+                "BASE_URL": "https://api.meta.ai/v1",
+                "API_KEY_ENV": "META_MODEL_API_KEY",
+                "PARAMETER": {
+                    "reasoning_effort": "medium"
+                },
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
             "Gemini-4-hydrogen": {
                 "NAME": "Gemini-4-Hydrogen",
                 "FUNC_NAME": "generate_response_T_gemini",
@@ -228,6 +385,25 @@
                 },
                 "ACTIVE": true
             },
+            "Muse-Image-2": {
+                "NAME": "Muse-Image-2",
+                "FUNC_NAME": "generate_image_openai_compatible",
+                "MODEL": "muse-image-2.0",
+                "BASE_URL": "https://api.meta.ai/v1",
+                "API_KEY_ENV": "META_MODEL_API_KEY",
+                "PARAMETER": {
+                    "size": "1024x1024"
+                },
+                "TOKENIZER": "",
+                "MEMORY": {
+                    "limit": 3000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
             "nano-banana-3": {
                 "NAME": "nano-banana-3",
                 "FUNC_NAME": "generate_image_gemini",
@@ -265,6 +441,21 @@
                 },
                 "ACTIVE": true
             }
+        },
+        "TTS": {
+            "DEFAULT": "Gemini-TTS",
+            "Gemini-TTS": {
+                "NAME": "Gemini-TTS",
+                "FUNC_NAME": "generate_speech_gemini",
+                "MODEL": "gemini-3.8-flash-tts",
+                "PARAMETER": {}
+            },
+            "Gemini-TTS-Lite": {
+                "NAME": "Gemini-TTS-Lite",
+                "FUNC_NAME": "generate_speech_gemini",
+                "MODEL": "gemini-3.8-flash-lite-tts",
+                "PARAMETER": {}
+            }
         }
     },
     "HABIT": {
@@ -274,24 +465,6 @@
             ],
             "PRACTICE": "practice_00Default.json",
             "ADD_KNOWLEDGE": []
-        },
-        "PERSONA_COMPARE": {
-            "PURPOSE": "複数の編集者の視点を並列に比較したいという依頼。同じ企画に各媒体がどんな注文をつけるかを並べる。",
-            "MAGIC_WORDS": [
-                "皆の意見を聞いて"
-            ],
-            "PRACTICE": "practice_51PersonaCompare.json",
-            "ADD_KNOWLEDGE": [],
-            "ACTIVE": true
-        },
-        "PERSONA_THINKING": {
-            "PURPOSE": "複数の編集者の視点を統合して結論を出してほしいという依頼。",
-            "MAGIC_WORDS": [
-                "適任に聞いて"
-            ],
-            "PRACTICE": "practice_52PersonaThinking.json",
-            "ADD_KNOWLEDGE": [],
-            "ACTIVE": true
         },
         "WRITING": {
             "PURPOSE": "記事・原稿・コラムを書いてほしいという依頼。まずアウトラインを箇条書きで立て、そのアウトラインに沿って初稿をドラフトする2ターン構成で応じる。",
@@ -330,6 +503,24 @@
             ],
             "PRACTICE": "practice_03RememberHistory.json",
             "ACTIVE": true
+        },
+        "PERSONA_COMPARE": {
+            "PURPOSE": "複数の書き手の視点を並べて比べたいという依頼。同じ題材を、脚本家・コラムニスト・小説家・スピーチライターがそれぞれどう見て、どう書くかを並べる。",
+            "MAGIC_WORDS": [
+                "皆の意見を聞いて"
+            ],
+            "PRACTICE": "practice_51PersonaCompare.json",
+            "ADD_KNOWLEDGE": [],
+            "ACTIVE": true
+        },
+        "PERSONA_THINKING": {
+            "PURPOSE": "複数の書き手の視点を統合して、一つの答えにまとめてほしいという依頼。",
+            "MAGIC_WORDS": [
+                "適任に聞いて"
+            ],
+            "PRACTICE": "practice_52PersonaThinking.json",
+            "ADD_KNOWLEDGE": [],
+            "ACTIVE": true
         }
     },
     "AGENT_SEARCH_MAX_CALLS": 3,
@@ -360,10 +551,15 @@
                     "DATA_TYPE": "DB",
                     "DATA_NAME": "Sample02_Experience",
                     "META_SEARCH": {
-                        "CONDITION": [
-                            "DATE"
-                        ],
-                        "BONUS": 0.5
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            }
+                        ]
                     }
                 }
             ],
@@ -384,10 +580,23 @@
                     "DATA_TYPE": "DB",
                     "DATA_NAME": "Sample03_Impressions",
                     "META_SEARCH": {
-                        "CONDITION": [
-                            "DATE"
-                        ],
-                        "BONUS": 0.5
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            },
+                            {
+                                "TYPE": "CATEGORY",
+                                "EXTRACTOR": "PLACE",
+                                "FIELD": "place",
+                                "EXTRACTOR_HINT": "@auto",
+                                "MATCH": "in",
+                                "BONUS": 0.7
+                            }
+                        ]
                     }
                 }
             ],
@@ -401,52 +610,277 @@
             "ACTIVE": true
         },
         {
-            "RAG_NAME": "WriterSecondOpinion",
-            "RETRIEVER": "AgentSearch",
+            "RAG_NAME": "Tweets",
+            "RETRIEVER": "Vector",
             "DATA": [
                 {
-                    "DATA_TYPE": "AGENT_SEARCH",
-                    "AGENT_FILE": "agent_10Sample.json",
-                    "MAX_CALLS": 2,
-                    "EXECUTION": {
-                        "WEB_SEARCH": false,
-                        "THINKING_MODE": false,
-                        "MEMORY_USE": false,
-                        "MEMORY_SAVE": false,
-                        "SAVE_DIGEST": false,
-                        "STREAM_MODE": false,
-                        "PRIVATE_MODE": true
-                    },
-                    "OVERWRITE_ITEMS": {},
-                    "ADD_KNOWLEDGE": [],
-                    "SITUATION": {
-                        "TIME": "",
-                        "SITUATION": ""
+                    "DATA_TYPE": "DB",
+                    "DATA_NAME": "Sample04_Tweets",
+                    "META_SEARCH": {
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            },
+                            {
+                                "TYPE": "TEXT",
+                                "EXTRACTOR": "KEYWORD",
+                                "FIELD": "value_text",
+                                "MATCH": "contains",
+                                "BONUS": 0.9
+                            }
+                        ]
                     }
                 }
             ],
-            "HEADER_TEMPLATE": "【書き手本人の見立て】以下は寄稿者(駒木乃英人)に同じ問いを投げた結果です。参考にしてください。\n",
-            "CHUNK_TEMPLATE": "■{agent_name} の見立て\nQ: {query}\nA: {response}\n\n",
-            "LOG_TEMPLATE": "'rag':'{rag_name}', 'agent':'{agent_name}', 'agent_file':'{agent_file}', 'tokens':'{response_tokens}'",
-            "TEXT_LIMITS": 4000,
-            "PURPOSE": "担当外のテーマや、自分の編集方針だけでは判断しきれない企画について、書き手本人(駒木乃英人)の見立てを取りにいくとき。",
+            "TIMESTAMP": "CREATE_DATE",
+            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで書き散らしてきたつぶやきやぼやきです。\n",
+            "CHUNK_TEMPLATE": "・({timestamp}／{media}){value_text}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
+            "TEXT_LIMITS": 1500,
+            "DISTANCE_LOGIC": "Cosine",
             "ACTIVE": true
         },
         {
-            "RAG_NAME": "CurrentTimeContext",
-            "RETRIEVER": "FunctionSearch",
+            "RAG_NAME": "Articles",
+            "RETRIEVER": "Vector",
             "DATA": [
                 {
-                    "DATA_TYPE": "FUNCTION_SEARCH",
-                    "FUNCTION_NAME": "current_time",
-                    "ARGS_TEMPLATE": "{query}"
+                    "DATA_TYPE": "DB",
+                    "DATA_NAME": "Sample10_Articles",
+                    "META_SEARCH": {
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            },
+                            {
+                                "TYPE": "TEXT",
+                                "EXTRACTOR": "THEME",
+                                "FIELD": "theme",
+                                "MATCH": "contains",
+                                "BONUS": 0.7
+                            }
+                        ]
+                    }
                 }
             ],
-            "HEADER_TEMPLATE": "【現在時刻】以下は外部関数 (current_time) の出力です。\n",
-            "CHUNK_TEMPLATE": "[{rag_name} / {function_name}] {response}\n\n",
-            "LOG_TEMPLATE": "'rag':'{rag_name}', 'function':'{function_name}'",
-            "TEXT_LIMITS": 500,
-            "PURPOSE": "「最近」「今年の」など相対的な時間表現を含む相談で、現在時刻を確定させたいとき。",
+            "TIMESTAMP": "CREATE_DATE",
+            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
+            "HEADER_TEMPLATE": "以下はあなたが過去に書いた記事の要旨です。\n",
+            "CHUNK_TEMPLATE": "・({timestamp}／{publisher}／{theme})「{title}」：{value_text}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
+            "TEXT_LIMITS": 4000,
+            "DISTANCE_LOGIC": "Cosine",
+            "ACTIVE": true
+        },
+        {
+            "RAG_NAME": "Writers_Relations",
+            "RETRIEVER": "Graph",
+            "DATA": [
+                {
+                    "DATA_TYPE": "GRAPH",
+                    "DATA_NAME": "Sample21_Relations"
+                }
+            ],
+            "HOPS": 2,
+            "EDGE_LIMIT": 30,
+            "FANOUT_LIMIT": 5,
+            "DOMAIN_BONUS": 1.3,
+            "PROPS_LIMIT": 5,
+            "HEADER_TEMPLATE": "以下はあなたの周囲の人物・組織・出来事・創作テーマのつながりです。\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': 'Graph', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'relation': '{relation}', 'text_short': '{text_short}'",
+            "ACTIVE": true,
+            "SCOPE_TO_SELF": true,
+            "SELF_FROM_DEFINE_CODE": "USER_NAME"
+        },
+        {
+            "RAG_NAME": "Writers_Experience",
+            "RETRIEVER": "Vector",
+            "DATA": [
+                {
+                    "DATA_TYPE": "DB",
+                    "DATA_NAME": "Sample22_Experience",
+                    "META_SEARCH": {
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            }
+                        ]
+                    },
+                    "FILTER": {
+                        "PATTERN": "and",
+                        "CONDITION": {
+                            "DEFINE_CODE": {
+                                "PATTERN": "and",
+                                "CODES": {
+                                    "USER_NAME": "persona"
+                                }
+                            }
+                        }
+                    }
+                }
+            ],
+            "TIMESTAMP": "CREATE_DATE",
+            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで積み重ねてきた人生と仕事の経験です。\n",
+            "CHUNK_TEMPLATE": "・({timestamp}／{category}){title}：{value_text}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
+            "TEXT_LIMITS": 2500,
+            "DISTANCE_LOGIC": "Cosine",
+            "ACTIVE": true
+        },
+        {
+            "RAG_NAME": "Writers_Impressions",
+            "RETRIEVER": "Vector",
+            "DATA": [
+                {
+                    "DATA_TYPE": "DB",
+                    "DATA_NAME": "Sample23_Impressions",
+                    "META_SEARCH": {
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            },
+                            {
+                                "TYPE": "CATEGORY",
+                                "EXTRACTOR": "PLACE",
+                                "FIELD": "place",
+                                "EXTRACTOR_HINT": "@auto",
+                                "MATCH": "in",
+                                "BONUS": 0.7
+                            }
+                        ]
+                    },
+                    "FILTER": {
+                        "PATTERN": "and",
+                        "CONDITION": {
+                            "DEFINE_CODE": {
+                                "PATTERN": "and",
+                                "CODES": {
+                                    "USER_NAME": "persona"
+                                }
+                            }
+                        }
+                    }
+                }
+            ],
+            "TIMESTAMP": "CREATE_DATE",
+            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
+            "HEADER_TEMPLATE": "以下はあなたの印象に強く残った人の言葉・場面・場所です。\n",
+            "CHUNK_TEMPLATE": "・({timestamp}／{place}){subject}：{value_text}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
+            "TEXT_LIMITS": 2000,
+            "DISTANCE_LOGIC": "Cosine",
+            "ACTIVE": true
+        },
+        {
+            "RAG_NAME": "Writers_Posts",
+            "RETRIEVER": "Vector",
+            "DATA": [
+                {
+                    "DATA_TYPE": "DB",
+                    "DATA_NAME": "Sample24_Posts",
+                    "META_SEARCH": {
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            },
+                            {
+                                "TYPE": "TEXT",
+                                "EXTRACTOR": "KEYWORD",
+                                "FIELD": "value_text",
+                                "MATCH": "contains",
+                                "BONUS": 0.9
+                            }
+                        ]
+                    },
+                    "FILTER": {
+                        "PATTERN": "and",
+                        "CONDITION": {
+                            "DEFINE_CODE": {
+                                "PATTERN": "and",
+                                "CODES": {
+                                    "USER_NAME": "persona"
+                                }
+                            }
+                        }
+                    }
+                }
+            ],
+            "TIMESTAMP": "CREATE_DATE",
+            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
+            "HEADER_TEMPLATE": "以下はあなたがこれまで書いてきた短い投稿やつぶやきです。\n",
+            "CHUNK_TEMPLATE": "・({timestamp}／{media}){value_text}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
+            "TEXT_LIMITS": 1500,
+            "DISTANCE_LOGIC": "Cosine",
+            "ACTIVE": true
+        },
+        {
+            "RAG_NAME": "Writers_Works",
+            "RETRIEVER": "Vector",
+            "DATA": [
+                {
+                    "DATA_TYPE": "DB",
+                    "DATA_NAME": "Sample25_Works",
+                    "META_SEARCH": {
+                        "CONDITIONS": [
+                            {
+                                "TYPE": "DATE",
+                                "EXTRACTOR": "DATE",
+                                "FIELD": "create_date_ts",
+                                "MATCH": "range",
+                                "BONUS": 0.5
+                            },
+                            {
+                                "TYPE": "TEXT",
+                                "EXTRACTOR": "THEME",
+                                "FIELD": "theme",
+                                "MATCH": "contains",
+                                "BONUS": 0.7
+                            }
+                        ]
+                    },
+                    "FILTER": {
+                        "PATTERN": "and",
+                        "CONDITION": {
+                            "DEFINE_CODE": {
+                                "PATTERN": "and",
+                                "CODES": {
+                                    "USER_NAME": "persona"
+                                }
+                            }
+                        }
+                    }
+                }
+            ],
+            "TIMESTAMP": "CREATE_DATE",
+            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
+            "HEADER_TEMPLATE": "以下はあなたがこれまでに書いた作品の要旨です。\n",
+            "CHUNK_TEMPLATE": "・({timestamp}／{publisher}／{theme})「{title}」：{value_text}\n\n",
+            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
+            "TEXT_LIMITS": 4000,
+            "DISTANCE_LOGIC": "Cosine",
             "ACTIVE": true
         }
     ],
@@ -456,13 +890,87 @@
                 "PHASE": "BEFORE",
                 "ACTIVE": true,
                 "DEFAULT": false,
-                "MERGE": "CONTEXT"
+                "MERGE": "CONTEXT",
+                "AS_REFERENCE": true
             },
-            "current_time": {
+            "recall_similar_experience": {
                 "PHASE": "BEFORE",
                 "ACTIVE": true,
                 "DEFAULT": false,
-                "MERGE": "CONTEXT"
+                "MERGE": "CONTEXT",
+                "MAGIC_WORDS": [
+                    "過去の似た経験を思い出してください。",
+                    "似た経験を振り返ってください。"
+                ]
+            },
+            "analyze_attachment": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT",
+                "MAGIC_WORDS": [
+                    "添付データを分析してください。",
+                    "添付ファイルの特徴を分析してください。"
+                ]
+            },
+            "mood_score": {
+                "PHASE": "AFTER",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "APPEND",
+                "HEADER": "## Mood Score",
+                "ORDER": 10,
+                "MAGIC_WORDS": [
+                    "感情スコアを表示してください。",
+                    "お互いの感情を分析してください。"
+                ]
+            },
+            "self_critique": {
+                "PHASE": "AFTER",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "APPEND",
+                "HEADER": "## Self Critique",
+                "ORDER": 20,
+                "MAGIC_WORDS": [
+                    "自分の回答を批判的に検討してください。",
+                    "セルフクリティークしてください。"
+                ]
+            },
+            "translate_response": {
+                "PHASE": "AFTER",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "APPEND",
+                "HEADER": "## Translation",
+                "ORDER": 40,
+                "AS_REFERENCE": false,
+                "ARGS_HINT": {
+                    "target_lang": "English"
+                },
+                "MAGIC_WORDS": [
+                    "回答を英訳してください。",
+                    "回答を英語に翻訳してください。"
+                ]
+            },
+            "slide_deck_prompt": {
+                "PHASE": "AFTER",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "APPEND",
+                "HEADER": "## Slide Deck Prompt",
+                "ORDER": 50,
+                "AS_REFERENCE": false,
+                "ARGS_HINT": {
+                    "slide_count": 6,
+                    "aspect": "16:9",
+                    "style": "クリーンで日本語ビジネス向け、写真・図表を効果的に",
+                    "prompt_lang": "Japanese"
+                },
+                "MAGIC_WORDS": [
+                    "スライド構成を作成してください。",
+                    "プレゼン資料の構成を作成してください。"
+                ]
             },
             "diagram_mode": {
                 "PHASE": "BEFORE",
@@ -477,24 +985,101 @@
             "match_input_language": {
                 "PHASE": "BEFORE",
                 "ACTIVE": true,
-                "DEFAULT": false
+                "DEFAULT": true
             },
             "cite_knowledge": {
                 "PHASE": "AFTER",
                 "ACTIVE": true,
-                "DEFAULT": false
+                "DEFAULT": true
+            },
+            "WebSearch_PerplexityAI": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "WebSearch_OpenAI": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "WebSearch_AzureOpenAI": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "WebSearch_Bedrock": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "WebSearch_Google": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "WebSearch_Claude": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "current_time": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "fixed_message": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "CONTEXT"
+            },
+            "forget_history": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "RECORD"
+            },
+            "remember_history": {
+                "PHASE": "BEFORE",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "RECORD"
+            },
+            "refine_expression": {
+                "PHASE": "AFTER",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "REPLACE"
+            },
+            "management_analysis": {
+                "PHASE": "AFTER",
+                "ACTIVE": true,
+                "DEFAULT": false,
+                "MERGE": "APPEND",
+                "HEADER": "## Management Analysis",
+                "ORDER": 30
             }
-            }
+        }
     },
     "DEFINE_CODE": {
         "COMPANY_CODE": [],
         "DEPT_CODE": [],
-        "EMP_CODE": []
+        "EMP_CODE": [],
+        "USER_NAME": [
+            "駒木乃英人"
+        ]
     },
     "FEEDBACK": {
         "ACTIVE": "Y",
         "SAVE_MODE": "CSV",
-        "SAVE_DB": "Sample00_Feedback",
+        "SAVE_DB": "Sample20_Feedback",
         "DEFAULT_CATEGORY": "未設定",
         "FEEDBACK_ITEM_LIST": [
             "memo",
@@ -580,43 +1165,67 @@
     },
     "SUPPORT_AGENT": {
         "DIALOG_DIGEST": "agent_60DialogDigest.json",
-        "PERSONA_MERGE": "agent_64PersonaMerge.json",
-        "PERSONA_SELECTOR": "agent_65PersonaSelector.json",
         "EXTRACT_DATE": "agent_54ExtractDate.json",
-        "META_EXTRACT": "agent_53MetaExtract.json",
-        "RAG_QUERY_GENERATOR": "agent_5AQGenUserIntent.json",
+        "META_EXTRACT": {
+            "AGENT_FILE": "agent_53MetaExtract.json",
+            "INHERIT": {
+                "PERSONALITY": [
+                    "CHARACTER"
+                ],
+                "KNOWLEDGE": [
+                    "Relations",
+                    "Experience"
+                ]
+            }
+        },
+        "RAG_QUERY_GENERATOR": [
+            {
+                "AGENT_FILE": "agent_5AQGenUserIntent.json",
+                "INHERIT": {
+                    "PERSONALITY": [
+                        "CHARACTER",
+                        "LANGUAGE"
+                    ],
+                    "KNOWLEDGE": [
+                        "Relations",
+                        "Experience"
+                    ]
+                }
+            },
+            "agent_5BQGenGeneralKeywords.json",
+            {
+                "AGENT_FILE": "agent_5CQGenAgentInterest.json",
+                "INHERIT": {
+                    "PERSONALITY": [
+                        "CHARACTER",
+                        "LANGUAGE",
+                        "BIG5"
+                    ],
+                    "KNOWLEDGE": [
+                        "Relations",
+                        "Impressions",
+                        "Tweets"
+                    ]
+                }
+            }
+        ],
         "SESSION_NAME": "agent_61SessionName.json",
-        "THINKING": "agent_50Thinking.json",
+        "THINKING": {
+            "AGENT_FILE": "agent_50Thinking.json",
+            "INHERIT": {
+                "PERSONALITY": [
+                    "CHARACTER",
+                    "LANGUAGE"
+                ]
+            }
+        },
         "PAGE_INDEX_SEARCH": "agent_55PageIndexSearch.json",
         "KNOWLEDGE_INTERPRET": "agent_57KnowledgeInterpret.json",
-        "SESSION_SUMMARY": "agent_62SessionSummary.json"
+        "SESSION_SUMMARY": "agent_62SessionSummary.json",
+        "PERSONA_MERGE": "agent_64PersonaMerge.json",
+        "PERSONA_SELECTOR": "agent_65PersonaSelector.json"
     },
     "BOOK": [
-        {
-            "RAG_NAME": "Articles",
-            "PURPOSE": "自分が過去に書いた記事の要旨を参照したいとき。過去に扱ったテーマ・切り口・結論を確認したい、同じ題材を再訪したい、以前の記事を引用または訂正したいときに使う。",
-            "RETRIEVER": "Vector",
-            "DATA": [
-                {
-                    "DATA_TYPE": "DB",
-                    "DATA_NAME": "Sample10_Articles",
-                    "META_SEARCH": {
-                        "CONDITION": [
-                            "DATE"
-                        ],
-                        "BONUS": 0.5
-                    }
-                }
-            ],
-            "TIMESTAMP": "CREATE_DATE",
-            "TIMESTAMP_STYLE": "%Y年%-m月%-d日",
-            "HEADER_TEMPLATE": "以下はあなたが過去に書いた記事の要旨です。\n",
-            "CHUNK_TEMPLATE": "・({timestamp}／{publisher}／{theme})「{title}」：{value_text}\n\n",
-            "LOG_TEMPLATE": "'rag':'{rag_name}', 'DB': '{bucket}', 'QUERY_SEQ': '{query_seq}', 'QUERY_MODE': '{query_mode}', 'ID': '{id}', 'similarity_Q': {similarity_prompt}, 'similarity_A': {similarity_response}, 'title': '{title}', 'text_short': '{value_text_short}'",
-            "TEXT_LIMITS": 4000,
-            "DISTANCE_LOGIC": "Cosine",
-            "ACTIVE": true
-        },
         {
             "RAG_NAME": "Digital MATSUMOTO System Guide",
             "PURPOSE": "デジタルMATSUMOTO自身のシステム構成・機能仕様・設定方法・使い方に関する質問（アーキテクチャ、エージェント設定、RAG設定、Thinking Mode等の挙動、WebUI操作など）を扱うときに参照する。",

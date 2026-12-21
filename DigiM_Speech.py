@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import time
 import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -57,25 +58,36 @@ def default_engine_name(agent_data):
     return default if default in engines else next(iter(engines), "")
 
 
-_AVAILABLE = {}
+_VOICE_SET = {}
+_VOICE_SET_TTL = 60
 
 
-def tts_available(agent_file):
-    """Whether the agent has a speech engine. Asked once per answer bubble on
-    every WebUI rerun, so the answer is kept until the agent file changes."""
+def voice_configured(agent_file, persona_id=""):
+    """Whether the speaker of an answer has a voice set (VOICE in its
+    personality, or voice_name on the default TTS engine). The WebUI shows
+    Speak only then. Asked per answer bubble on every rerun, so the answer is
+    kept until the agent file changes or a minute passes (a persona's voice
+    lives in Notion)."""
     try:
         agent_file = dma.resolve_agent_file(agent_file)
         mtime = os.path.getmtime(os.path.join(dma.agent_folder_path, agent_file))
     except Exception:
         return False
-    hit = _AVAILABLE.get(agent_file)
-    if hit and hit[0] == mtime:
-        return hit[1]
+    key = (agent_file, persona_id or "")
+    hit = _VOICE_SET.get(key)
+    if hit and hit[0] == mtime and time.time() - hit[1] < _VOICE_SET_TTL:
+        return hit[2]
+    ok = False
     try:
-        ok = bool(tts_engines(dma._read_agent_json(agent_file)))
+        agent_data = dma._read_agent_json(agent_file)
+        engines = tts_engines(agent_data)
+        if engines:
+            name = default_engine_name(agent_data)
+            voice = resolve_voice(agent_data, _persona(agent_file, persona_id), name)
+            ok = bool(voice.get("VOICE_NAME") or (engines[name].get("PARAMETER") or {}).get("voice_name"))
     except Exception:
         ok = False
-    _AVAILABLE[agent_file] = (mtime, ok)
+    _VOICE_SET[key] = (mtime, time.time(), ok)
     return ok
 
 

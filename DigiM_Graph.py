@@ -627,11 +627,16 @@ def ingest_structured_source(graph, dictionary, graph_dir, source, sep=";"):
     rel_maps = mapping.get("RELATIONS", [])
     domains_col = mapping.get("DOMAINS", "")
     as_of_col = mapping.get("AS_OF", "")
+    # SOURCE_ID names a column whose value becomes the row's source id (as in
+    # lane B). Without it every row shares the file name, so SCOPE_TO_SELF
+    # cannot tell apart the personas of one merged CSV.
+    source_id_col = mapping.get("SOURCE_ID", "")
 
     rows = 0
     with open(file_path, encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             rows += 1
+            source_id = (row.get(source_id_col, "") if source_id_col else "") or source.get("FILE", "")
             name = row.get(ent_map.get("name", ""), "")
             if not name:
                 continue
@@ -647,7 +652,7 @@ def ingest_structured_source(graph, dictionary, graph_dir, source, sep=";"):
                 continue
             for prop_key, col in props_map.items():
                 set_prop(node["props"], prop_key, row.get(col, ""), as_of,
-                         source.get("FILE", ""), "STRUCTURED")
+                         source_id, "STRUCTURED")
 
             for rel in rel_maps:
                 targets = _split_multi(row.get(rel.get("target_col", ""), ""), sep)
@@ -663,7 +668,7 @@ def ingest_structured_source(graph, dictionary, graph_dir, source, sep=";"):
                         src, dst = node["id"], tnode["id"]
                     upsert_edge(graph, src, dst, rel.get("relation", "関連"),
                                 domains=domains, props=edge_props,
-                                source_id=source.get("FILE", ""), create_date=as_of,
+                                source_id=source_id, create_date=as_of,
                                 lane="STRUCTURED")
     return {"file": source.get("FILE"), "rows": rows}
 

@@ -177,6 +177,9 @@ user/common/agent/character/*.md
 !user/common/agent/character/Sample/
 !user/common/agent/character/Sample/*
 !user/common/agent/character/Sample*
+!user/common/agent/character/image/
+user/common/agent/character/image/*
+!user/common/agent/character/image/Sample*
 !user/common/agent/character/DataAnalyst.txt
 !user/common/agent/character/DialogDigest.txt
 !user/common/agent/character/ArtCritic.txt
@@ -206,6 +209,8 @@ user/common/rag/docs/*
 user/common/rag/graph/*
 !user/common/rag/graph/Sample01_Relations/
 !user/common/rag/graph/Sample01_Relations/**
+!user/common/rag/graph/Sample2*_Relations/
+!user/common/rag/graph/Sample2*_Relations/**
 user/common/rag/pages/*
 !user/common/rag/pages/DigiMPGSystemGuide/
 !user/common/rag/pages/DigiMPGSystemGuide/**

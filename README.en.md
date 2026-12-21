@@ -84,6 +84,15 @@ However, the developer assumes no responsibility for any user-side activities co
 While this program has been used in business contexts, it is developed primarily for research or PoC purposes, and program updates are made at the developer's discretion.
 When using it in an actual business setting, we recommend that you build and operate it in the optimal system environment, at your own judgment and responsibility, while complying with the Apache 2.0 License.
 
+> **Before you start: API keys and usage charges**
+>
+> - This program calls external LLM APIs to generate answers and to load knowledge. **Chatting requires an LLM API key, including when you only try the bundled sample agents** (without a key the agents cannot answer). See "Prerequisites" under "Environment setup / installation" for the keys you need.
+> - **API usage charges (per-token billing) are paid by you.** They arise mainly in these places:
+>   - **Building RAG** (Update RAG Data in the WebUI): creating the embeddings that vectorize your knowledge. The first run covers every record; later runs only the records whose content changed. If you extract Graph RAG with an LLM (lane B), those LLM calls are charged too.
+>   - **Chat**: every question runs the main LLM that writes the answer, plus embeddings for the knowledge search and support LLM calls such as Thinking, RAG query generation, meta search and digests. Depending on the settings, one turn calls an LLM many times. Web search, when used, adds the search API's charges.
+>   - Other features that call an LLM — user memory updates, analytics, scheduled jobs — are charged each time they run.
+> - The tokens a turn used are shown under Token Usage in the chat's **Detail Information**. Prices follow each provider's price list; set spending limits and manage costs in each provider's console.
+
 Digital MATSUMOTO lab LLC
 
 ## Design principles of this program
@@ -259,7 +268,7 @@ Once launched, the WebUI (Streamlit) listens on port 8501 and the API (FastAPI) 
 ### Prerequisites
 
 - Docker is installed
-- You have obtained an API key for one of the LLMs (OpenAI / Google Gemini / Anthropic Claude / Grok)
+- You have obtained an API key for one of the LLMs (OpenAI / Google Gemini / Anthropic Claude / Grok). Generating answers always needs a key, including chats with the bundled sample agents. API usage charges (per-token billing) arise each time you build RAG and each time you chat (see "Introduction")
 - The embeddings used by knowledge vector search (RAG), conversation-memory similarity and analytics are made with an OpenAI embedding model (`EMBEDDING_MODEL` in `system.env`, default `text-embedding-3-large`). Even if you use an LLM other than OpenAI, prepare an OpenAI or Azure OpenAI (`EMBED_PROVIDER="azure"`) key for the embeddings
 
 Prepare the following only for the features you use (the program starts without them).
@@ -608,7 +617,7 @@ To deploy into a closed (air-gapped) Azure environment where pip / Git / apt are
 
 ## Setup guide
 
-This chapter configures the agent and its knowledge on the environment launched in the previous chapter. The bundled samples (`sample_*.json`, `agent_10Sample.json` and so on) work as they are, so the quickest route is to get it running first and then read and change the sections you need. The sections are ordered as: what an agent needs to run (master data, the history store, knowledge, the agent itself, the processing flow), features that supplement answers, then operations.
+This chapter configures the agent and its knowledge on the environment launched in the previous chapter. The bundled samples (`sample_*.json`, `agent_10Sample.json` and so on) work as they are, so the quickest route is to get it running first and then read and change the sections you need. Note that the samples also call real LLM APIs, so they need an API key, and chatting and building RAG incur API usage charges. The sections are ordered as: what an agent needs to run (master data, the history store, knowledge, the agent itself, the processing flow), features that supplement answers, then operations.
 
 | Section | What it decides |
 |---|---|
@@ -1255,6 +1264,8 @@ When you click the "**Update RAG Data**" button in the **RAG** section of the We
 
 > On the first run, all records are vectorized. From the second run onward, only data with changes to `title` / `key_text` / `value_text` is re-vectorized, and changes to other fields update only the metadata.
 
+> **API usage charges:** creating embeddings incurs API usage charges (per-token billing): every record on the first run, then only the changed records. Update RAG Data goes through every active RAG, so even when you add a single item, the unrelated RAGs can take processing time and incur charges too. Graph RAG lane B (LLM extraction) sends every row to the LLM again whenever its source changes, so it also incurs LLM charges in proportion to the number of rows.
+
 > **Using Private Mode:** Turning on the "Private Mode" checkbox near the WebUI chat input excludes RAG data with `private: true` from search targets. From the API it can be controlled via the `"private_mode": true` parameter. To migrate existing data so that `private: false` is set in bulk, run the following command:
 >
 > ```python
@@ -1474,7 +1485,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/{DATA_NAME} --use-llm --embe
 
 ### Agent configuration
 
-Place agent definition JSON files under `user/common/agent/`. It is recommended to copy `agent_10Sample.json` and customize it.
+Place agent definition JSON files under `user/common/agent/`. It is recommended to copy `agent_10Sample.json` and customize it. The sample agents also call real LLM APIs. Their default engine is OpenAI's GPT, so they need `OPENAI_API_KEY` (or the key of whichever engine you pick), and every chat incurs usage charges.
 
 ##### Filename number bands
 
@@ -1772,7 +1783,7 @@ Reads an answer aloud in the voice of the agent or persona that gave it. Audio i
 - The output is WAV (24 kHz, 16-bit, mono; about 2.9 MB a minute).
 - `VOICE.STYLE` (a speaking-style instruction) is not sent to Gemini: gemini-3.8-flash-tts takes no system instruction, and a style written before the text was often read aloud with it. The field is for engines that take instructions.
 - To add another provider, write `generate_speech_<provider>(text, model, voice)` in `DigiM_FoundationModel.py` returning `(audio bytes, MIME type)` (WAV or 16-bit PCM; for PCM the `rate=` in the MIME type is read). `DigiM_Speech.py` splits, joins and stores.
-- **WebUI**: when the agent has `ENGINE.TTS`, a **Speak** button appears under each answer bubble. Pressing it makes the audio and plays it there; the player stays until the page is reloaded.
+- **WebUI**: a **Speak** button appears under an answer bubble only when the agent has `ENGINE.TTS` and the agent or persona that answered has a voice set (`VOICE`, or `PARAMETER.voice_name` on the engine). Pressing it makes the audio and plays it there; the player stays until the page is reloaded.
 - **API**: `POST /sessions/{session_id}/turns/{seq}/speech` (a stored answer) and `POST /speech` (any text). Both return WAV, with the engine, voice and length in `X-Speech-*` headers (see the API reference).
 
 #### THINKING (per-agent Thinking Mode defaults)
@@ -2321,6 +2332,8 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations
 
 57 nodes and 97 edges out of 50 CSV rows, in **a few milliseconds with zero API calls**. Node ids derive from canonical names, so re-running produces the identical `graph.json`.
 
+**Merging several people's rows into one CSV (`SOURCE_ID`):** write `"SOURCE_ID": "<column>"` in `MAPPING` and that column's value becomes each row's source (the file name when unset, as in lane B). Point it at a persona-name column, and with `"SCOPE_TO_SELF": true` and `"SELF_FROM_DEFINE_CODE": "USER_NAME"` in the knowledge settings each persona only uses the relations built from its own rows. See `Writers_Relations` in `agent_11Sample.json` (the `persona` column of `Sample21_Relations.csv`).
+
 #### Lane B example — letting the LLM decompose prose
 
 With no ledger and only prose to work from, Lane B has `agent_56GraphExtract.json` pull triples out of the text.
@@ -2535,7 +2548,7 @@ Return values can be generators / 4-tuples / 6-tuples — all are normalised. Ea
 - **In KNOWLEDGE**: retrieved every turn. Treated as the agent's internalised knowledge — excluded from citation_inject.
 - **In BOOK**: retrieved only when the Thinking step requests the block by name (or always, if you put it under KNOWLEDGE). Eligible for `citation_inject` as a citation source.
 
-**Sample**: `user/common/agent/agent_11Sample.json` ships a sample agent with Vector + AgentSearch + FunctionSearch coexisting in `KNOWLEDGE`.
+**Sample**: `agent_10Sample.json` (Eight) has Graph and Vector in `KNOWLEDGE` and Vector and PageIndex in `BOOK`. For AgentSearch / FunctionSearch, see the configuration examples above.
 
 **Analytics Result - Knowledge Utility integration**: PageIndex / AgentSearch / FunctionSearch chunks each compute `similarity_Q` (similarity to the question) and `similarity_A` (similarity to the response) internally — the same fields that Vector entries carry — so they appear in the Chat tab's **"Analytics Results - Knowledge Utility"** panel side-by-side with Vector results. This lets you compare "how much did vector search vs. other-agent referrals vs. external functions contribute to the answer". Read `knowledge_utility = similarity_Q − similarity_A`: a high value means the chunk fit the question well but wasn't fully reflected in the response → room for improvement.
 
@@ -2546,12 +2559,12 @@ For a single template agent, you can register **multiple personas** in PostgreSQ
 **Additional items added to the agent JSON**:
 ```json
 "ORG": [
-  {"company": "寄稿先エディター陣"},
-  {"company": "寄稿先エディター陣", "dept": "ATLAS日本版"},
-  {"company": "寄稿先エディター陣", "dept": "季刊SOIL"}
+  {"company": "書き手サロン"},
+  {"company": "書き手サロン", "dept": "小説家"},
+  {"company": "書き手サロン", "dept": "コラムニスト"}
 ],
 "PERSONA_FILES": ["Sample_personas.xlsx"],
-"PERSONA_SOURCE": "RDB"
+"PERSONA_SOURCE": "EXCEL"
 ```
 - `ORG`: List of selectable org dicts (one is chosen at execution time by the WebUI / Practice)
 - `PERSONA_FILES`: List of Excel file names to load from under `persona_data/` (if omitted, all xlsx are scanned. Ignored when `PERSONA_SOURCE="RDB"`)
@@ -2559,8 +2572,14 @@ For a single template agent, you can register **multiple personas** in PostgreSQ
 - `PERSONA_NOTION_DBS`: List of Notion DBs to read when `PERSONA_SOURCE` includes `NOTION`. Write `notion_db` master key names (a raw DB ID also works)
 
 **Matching**: A match occurs if `persona.org` contains all keys of `agent.ORG` (the one element selected at execution time) with equal values (the agent is a subset of the persona). Example:
-- persona: `{company:"寄稿先エディター陣", dept:"ATLAS日本版"}` (Kei Miyake in `Sample_personas.xlsx`)
-- agent (selected): `{company:"寄稿先エディター陣"}` -> matches all three editors; `{company:"寄稿先エディター陣", dept:"ATLAS日本版"}` -> Kei Miyake only
+- persona: `{company:"書き手サロン", dept:"小説家"}` (Goro Shinazugawa in `Sample_personas.xlsx`)
+- agent (selected): `{company:"書き手サロン"}` -> matches all six writers; `{company:"書き手サロン", dept:"小説家"}` -> Goro Shinazugawa and Kaworu Rikudo only
+
+**Sample (`agent_11Sample.json`, Eight and 書き手サロン / the writers' salon)**: a multi-persona sample based on Eight (駒木乃英人, the same person as `agent_10Sample.json`), with six writers — a screenwriter, columnists, novelists and a speechwriter (岡崎ミカ, YON, 不死川吾郎, 六道カヲル, 波原ナナ, 弓長雄介) — registered as personas in `Sample_personas.xlsx`.
+- The writers' RAG data is merged into one CSV per kind (`user/common/csv/Sample21_Relations.csv` to `Sample25_Works.csv`: relationship graph, experiences, impressions, posts and summaries of their works), with a `persona` column telling the writers apart. Vector entries use `FILTER` (matching `DEFINE_CODE.USER_NAME` against the `persona` column) and the graph uses `SCOPE_TO_SELF`, so each persona only uses its own rows. A persona's `knowledge` lists only the five `Writers_*` entries, so the writers never use Eight's own knowledge.
+- When Eight answers himself (no persona selected), he uses his own knowledge (`Sample01`–`04` and his articles in `Sample10`). His `DEFINE_CODE.USER_NAME` is `駒木乃英人`, so the writers' entries return nothing for him. His articles sit in `KNOWLEDGE` rather than `BOOK`, because `BOOK` is not narrowed per persona.
+- These RAG entries are `active: "N"` (not loaded) in `sample_rags.json`. To use them, set `Y` and run Update RAG Data (embedding charges apply). The relationship graph (`user/common/rag/graph/Sample21_Relations/`) ships already built, so it works without loading.
+- By default the persona selector picks the three writers that best fit the question (`MAX_PERSONAS` / `PERSONAS_SELECTED` in `EXECUTION_DEFAULTS`).
 
 **Targets of persona override (against the template)**:
 - Overridden: `NAME` / `ACT` / `PERSONALITY` (including `character_text` or `character_file`) / `HABIT` (if not `["ALL"]`, filtered by a name whitelist) / `KNOWLEDGE` (if not `["ALL"]`, filtered by `RAG_NAME`) / `DEFINE_CODE`

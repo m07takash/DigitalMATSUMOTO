@@ -1776,12 +1776,14 @@ def render_copy_button(text, key):
     style="background:transparent;border:1px solid #888;border-radius:4px;padding:2px 10px;cursor:pointer;font-size:12px;color:#888;">Copy</button>
     """, height=32)
 
-# Read-aloud of one answer. The audio costs an engine call, so it is made only
-# when asked; DigiM_Speech keeps the file in the session folder and the player
-# stays for this browser session (speech_audio).
+# Read-aloud of one answer, offered only when its agent or persona has a voice
+# set. The audio costs an engine call, so it is made only when asked;
+# DigiM_Speech keeps the file in the session folder and the player stays for
+# this browser session (speech_audio).
 def _render_speech(seq, sub_seq, setting):
     agent_file = (setting or {}).get("agent_file") or ""
-    if (setting or {}).get("type") != "LLM" or not agent_file or not dmsp.tts_available(agent_file):
+    if (setting or {}).get("type") != "LLM" or not agent_file \
+            or not dmsp.voice_configured(agent_file, (setting or {}).get("persona_id") or ""):
         return
     session = st.session_state.session
     key = f"{session.session_id}_{seq}_{sub_seq}"

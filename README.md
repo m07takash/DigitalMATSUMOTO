@@ -86,6 +86,15 @@
 あくまで研究もしくはPoCを目的として開発を行っており、開発者の任意のタイミングでプログラムの更新が行われます。
 実際のビジネスで用いる場合、Apache2.0のライセンスを遵守いただきながら、御自身の判断と責任において最適なシステム環境で構築・運用いただくことを推奨します。
 
+> **ご利用前に：API キーと利用料について**
+>
+> - 本PGは、回答の生成や知識の取り込みに外部の LLM の API を使います。**同梱のサンプルエージェントを試す場合も含め、チャットには LLM の API キーが必要です**（キーが無いとエージェントは回答できません）。必要なキーは「環境構築・インストレーション」の「前提条件」を参照してください。
+> - **API の利用料（トークン課金）は利用者の負担です。** 主に次の場面でかかります。
+>   - **RAG の展開**（WebUI の Update RAG Data）：知識をベクトル化する埋め込みの作成。初回は全件、2回目以降は内容が変わったデータの分です。グラフRAGを LLM で抽出する場合（レーンB）は、その LLM の呼び出しもかかります。
+>   - **チャット**：1回の質問ごとに、回答を作るメインの LLM に加えて、知識検索のための埋め込みと、Thinking・RAG クエリ生成・メタ検索・ダイジェストなどの補助の LLM 呼び出しが走ります。設定によっては1ターンで何度も LLM を呼びます。Web 検索を使う場合は、検索 API の利用料もかかります。
+>   - そのほか、ユーザーメモリの更新、分析（Analytics）、スケジュールジョブなど、LLM を呼ぶ機能を使うたびにかかります。
+> - 1ターンで使ったトークンは、チャットの **Detail Information** の Token Usage で確認できます。料金は各提供元の料金表に従います。利用上限の設定など、費用の管理は各提供元の管理画面で行ってください。
+
 Digital MATSUMOTO lab合同会社
 
 ## 本プログラム開発においてこだわっていること
@@ -261,7 +270,7 @@ Docker のコンテナの中で動かします。手順 1〜6 で、ブラウザ
 ### 前提条件
 
 - Docker がインストール済みであること
-- いずれかのLLM APIキーを取得済みであること（OpenAI / Google Gemini / Anthropic Claude / Grok）
+- いずれかのLLM APIキーを取得済みであること（OpenAI / Google Gemini / Anthropic Claude / Grok）。同梱のサンプルエージェントでのチャットも含め、回答の生成には必ずキーが要ります。API の利用料（トークン課金）は、RAG の展開とチャットのたびにかかります（「はじめに」を参照）
 - 知識のベクトル検索（RAG）・会話メモリの類似度・分析で使う埋め込みは、OpenAI の埋め込みモデル（`system.env` の `EMBEDDING_MODEL`、既定 `text-embedding-3-large`）で作ります。OpenAI 以外の LLM を使う場合も、埋め込み用に OpenAI か Azure OpenAI（`EMBED_PROVIDER="azure"`）のキーを用意します
 
 次のものは、使う機能に応じて用意します（無くても起動します）。
@@ -611,7 +620,7 @@ pip / Git / apt が使えない閉域ネットワーク下の Azure 環境へ構
 
 ## セットアップガイド
 
-前章で起動した環境に、エージェントとその知識を設定していきます。同梱のサンプル（`sample_*.json`、`agent_10Sample.json` など）のままでも動くので、まず動かしてから必要な節を読んで変えていくのが近道です。節は、エージェントを動かすのに要るもの（マスタ・履歴の保存先・知識・エージェント本体・処理の流れ）、回答を補う機能、運用の順に並んでいます。
+前章で起動した環境に、エージェントとその知識を設定していきます。同梱のサンプル（`sample_*.json`、`agent_10Sample.json` など）のままでも動くので、まず動かしてから必要な節を読んで変えていくのが近道です。ただし、サンプルも実際に LLM の API を呼ぶので API キーが必要で、チャットと RAG の展開で API の利用料がかかります。節は、エージェントを動かすのに要るもの（マスタ・履歴の保存先・知識・エージェント本体・処理の流れ）、回答を補う機能、運用の順に並んでいます。
 
 | 節 | 何を決めるか |
 |---|---|
@@ -1259,6 +1268,8 @@ WebUIのサイドバー **RAG** セクションから「**Update RAG Data**」�
 
 > 初回実行時は全件のベクトル化が行われます。2回目以降は、`title` / `key_text` / `value_text` に変更があるデータのみ再ベクトル化され、それ以外のフィールド変更はメタデータのみ更新されます。
 
+> **API の利用料：** 埋め込みの作成には API の利用料（トークン課金）がかかります。初回は全件分、2回目以降は変更のあったデータの分です。Update RAG Data は有効な RAG を全部まわすので、1件だけ足したいときも、関係ない RAG の分の処理時間と利用料がかかることがあります。グラフRAGのレーンB（LLM 抽出）は、元データが変わると全行を LLM に投げ直すため、行数に比例して LLM の利用料もかかります。
+
 > **Private Mode の利用：** WebUIのチャット入力欄付近にある「Private Mode」チェックボックスをONにすると、`private: true` が設定されたRAGデータが検索対象から除外されます。APIからは `"private_mode": true` パラメータで制御できます。既存データに一括で `private: false` を付与するマイグレーションは以下のコマンドで実行できます:
 >
 > ```python
@@ -1488,7 +1499,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/{DATA_NAME} --use-llm --embe
 
 ### エージェントの設定
 
-`user/common/agent/` 配下にエージェント定義JSONを配置します。`agent_10Sample.json` をコピーしてカスタマイズするのが推奨です。
+`user/common/agent/` 配下にエージェント定義JSONを配置します。`agent_10Sample.json` をコピーしてカスタマイズするのが推奨です。サンプルエージェントも実際に LLM の API を呼びます。既定のエンジンは OpenAI の GPT なので `OPENAI_API_KEY` が、ほかのエンジンを選ぶときはそのキーが要り、チャットのたびに利用料がかかります。
 
 ##### ファイル名の番号帯
 
@@ -1786,7 +1797,7 @@ Bedrock の Responses API は既定で**リクエストと応答を30日間サ�
 - 出力は WAV（24kHz・16bit・モノラル、1分あたり約2.9MB）です。
 - `VOICE.STYLE`（話し方の指示）は Gemini には送りません。gemini-3.8-flash-tts はシステム指示を受け付けず、本文の前に書くと指示文まで読み上げることが多かったためです。指示を受け付けるエンジンを足すときのための項目です。
 - 他社のエンジンを足すときは、`DigiM_FoundationModel.py` に `generate_speech_<提供元>(text, model, voice)` を書き、`(音声のバイト列, MIME タイプ)` を返します（WAV か 16bit PCM。PCM は MIME の `rate=` を読みます）。分割・結合・保存は `DigiM_Speech.py` が行います。
-- **WebUI**：エージェントに `ENGINE.TTS` があると、回答の吹き出しの下に **Speak** ボタンが出ます。押すと音声を作ってその場で再生でき、画面を再読み込みするまでプレイヤーが残ります。
+- **WebUI**：エージェントに `ENGINE.TTS` があり、答えたエージェント／ペルソナに声（`VOICE`、またはエンジンの `PARAMETER.voice_name`）が設定されているときだけ、回答の吹き出しの下に **Speak** ボタンが出ます。押すと音声を作ってその場で再生でき、画面を再読み込みするまでプレイヤーが残ります。
 - **API**：`POST /sessions/{session_id}/turns/{seq}/speech`（保存済みの回答）と `POST /speech`（任意の文章）。どちらも WAV を返し、使ったエンジン・声・秒数を `X-Speech-*` ヘッダで返します（API リファレンス参照）。
 
 #### THINKING（エージェント単位の Thinking Mode 既定値）
@@ -2355,6 +2366,8 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations
 
 50行のCSVから57ノード97エッジが**数ミリ秒・APIコールゼロ**で構築されます。ノードIDは正規化名から決まるので、何度実行しても同じ `graph.json` になります。
 
+**複数人の行を1つの CSV にまとめるとき（`SOURCE_ID`）：** `MAPPING` に `"SOURCE_ID": "<列名>"` を書くと、その列の値が行の出典になります（書かなければファイル名。レーンBと同じ）。ペルソナの名前の列を指定しておけば、知識設定の `"SCOPE_TO_SELF": true` と `"SELF_FROM_DEFINE_CODE": "USER_NAME"` で、各ペルソナが自分の行から作られた関係だけを使います。例は `agent_11Sample.json` の `Writers_Relations`（`Sample21_Relations.csv` の `persona` 列）です。
+
 #### レーンBの例：文章からLLMで分解する
 
 台帳が無く、手元にあるのが文章だけのときはレーンBです。`agent_56GraphExtract.json` が本文から三つ組を抜き出します。
@@ -2571,7 +2584,7 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 - **KNOWLEDGE に置く**: 毎ターン自動 retrieve。エージェント内在の知識として扱われ、citation_inject の対象外。
 - **BOOK に置く**: Thinking 経路で名前指定された時のみ retrieve（または常時参照したければ KNOWLEDGE に）。出典明示用なので `citation_inject` の引用対象になる。
 
-**サンプル**: `user/common/agent/agent_11Sample.json` に Graph / Vector / AgentSearch / FunctionSearch を `KNOWLEDGE` に同居させたサンプルエージェントがあります（`BOOK` 側は Vector と PageIndex）。
+**サンプル**: `agent_10Sample.json`（エイト）は Graph と Vector を `KNOWLEDGE` に、Vector と PageIndex を `BOOK` に持つサンプルです。AgentSearch / FunctionSearch の書き方は上の設定例を参照してください。
 
 **Analytics Result - Knowledge Utility 連携**: PageIndex / AgentSearch / FunctionSearch も Vector と同じく、各チャンクごとに `similarity_Q`（質問との類似度）と `similarity_A`（回答との類似度）を内部で算出するため、Chat タブ下部の **「Analytics Results - Knowledge Utility」** ボタンに RAG 種別を問わず混在表示できます。これにより「ベクトル検索だけでなく、他エージェント参照や外部関数結果が回答にどれくらい寄与したか」を比較可能。`knowledge_utility = similarity_Q − similarity_A` の値が高いほど質問へのフィット度が高く回答に活かしきれていない＝今後の改善余地、と読みます。
 
@@ -2582,12 +2595,12 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 **エージェントJSONへの追加項目**:
 ```json
 "ORG": [
-  {"company": "寄稿先エディター陣"},
-  {"company": "寄稿先エディター陣", "dept": "ATLAS日本版"},
-  {"company": "寄稿先エディター陣", "dept": "季刊SOIL"}
+  {"company": "書き手サロン"},
+  {"company": "書き手サロン", "dept": "小説家"},
+  {"company": "書き手サロン", "dept": "コラムニスト"}
 ],
 "PERSONA_FILES": ["Sample_personas.xlsx"],
-"PERSONA_SOURCE": "RDB"
+"PERSONA_SOURCE": "EXCEL"
 ```
 - `ORG`: 選択可能な組織dictのリスト（実行時にWebUI/プラクティスで1つ選ぶ）
 - `PERSONA_FILES`: `persona_data/` 配下から読み込むExcelファイル名のリスト（省略時は全xlsx走査。`PERSONA_SOURCE="RDB"`時は無視）
@@ -2595,8 +2608,14 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 - `PERSONA_NOTION_DBS`: `PERSONA_SOURCE` に `NOTION` を含めるときに読む Notion DB のリスト。`notion_db` マスタのキー名を書く（DB ID をそのまま書いても可）
 
 **マッチング**: `agent.ORG`（実行時に選択した1要素）の全キーを、`persona.org` が同値で含めばマッチ（agentがpersonaのサブセット）。例:
-- persona: `{company:"寄稿先エディター陣", dept:"ATLAS日本版"}`（`Sample_personas.xlsx` の三宅慧）
-- agent (selected): `{company:"寄稿先エディター陣"}` → ✅ match（エディター3人とも該当）/ `{company:"寄稿先エディター陣", dept:"ATLAS日本版"}` → 三宅慧のみ
+- persona: `{company:"書き手サロン", dept:"小説家"}`（`Sample_personas.xlsx` の不死川吾郎）
+- agent (selected): `{company:"書き手サロン"}` → ✅ match（6人とも該当）/ `{company:"書き手サロン", dept:"小説家"}` → 不死川吾郎と六道カヲルのみ
+
+**サンプル（`agent_11Sample.json`・Eight と書き手サロン）**: エイト（`agent_10Sample.json` と同じ駒木乃英人）をベースに、脚本家・コラムニスト・小説家・スピーチライターの6人（岡崎ミカ、YON、不死川吾郎、六道カヲル、波原ナナ、弓長雄介）を `Sample_personas.xlsx` にペルソナとして登録した、マルチペルソナのサンプルです。
+- 6人の RAG は、種類ごとに1つの CSV（`user/common/csv/Sample21_Relations.csv`〜`Sample25_Works.csv`。人物関係のグラフ、経験、印象、投稿、作品の要旨）にまとめ、`persona` 列で書き手を分けています。ベクトルは知識設定の `FILTER`（`DEFINE_CODE` の `USER_NAME` と `persona` 列を照合）、グラフは `SCOPE_TO_SELF` で、各ペルソナが自分の行だけを使います。ペルソナの `knowledge` には `Writers_*` の5つだけを書いているので、エイト自身の知識は使いません。
+- ペルソナを選ばずにエイト本人が答えるときは、エイト自身の知識（`Sample01`〜`04` と記事の `Sample10`）を使います。エイトの `DEFINE_CODE` の `USER_NAME` は `駒木乃英人` なので、書き手の知識には当たりません。エイトの記事は、ペルソナごとに絞り込めない `BOOK` ではなく `KNOWLEDGE` に置いています。
+- RAG は `sample_rags.json` で `active: "N"`（取り込まない）にしてあります。使うときは `Y` にして Update RAG Data を実行してください（埋め込みの利用料がかかります）。人物関係のグラフ（`user/common/rag/graph/Sample21_Relations/`）は作成済みのものを同梱しているので、取り込まなくても使えます。
+- 既定では、6人の中から質問に合う3人をペルソナ選定エージェントが選んで答えます（`EXECUTION_DEFAULTS` の `MAX_PERSONAS` / `PERSONAS_SELECTED`）。
 
 **Persona上書きの対象**（テンプレートに対して）:
 - 上書き: `NAME` / `ACT` / `PERSONALITY`（`character_text` または `character_file` を含む）/ `HABIT`（`["ALL"]`以外なら名前ホワイトリストでフィルタ）/ `KNOWLEDGE`（`["ALL"]`以外なら`RAG_NAME`でフィルタ）/ `DEFINE_CODE`

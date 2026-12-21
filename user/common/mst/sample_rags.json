@@ -122,6 +122,133 @@
             "summary"
         ]
     },
+    "Sample21_Relations": {
+        "active": "N",
+        "input": "csv",
+        "data_type": "graph",
+        "bucket": "Sample21_Relations",
+        "data_name": "書き手サロン：人物・組織・出来事・テーマの関係（persona 列で書き手を分ける）",
+        "file_path": "user/common/rag/graph/Sample21_Relations/",
+        "use_llm": false,
+        "embed": false,
+        "extractor_agent": "agent_56GraphExtract.json"
+    },
+    "Sample22_Experience": {
+        "active": "N",
+        "input": "csv",
+        "data_type": "chromadb",
+        "bucket": "Sample22_Experience",
+        "data_name": "書き手サロン：経験（人生と仕事）（persona 列で書き手を分ける）",
+        "file_path": "user/common/csv/",
+        "file_name": "Sample22_Experience.csv",
+        "field_items": [
+            "persona",
+            "create_date",
+            "category",
+            "title",
+            "experience"
+        ],
+        "category_items": [],
+        "title": [
+            "create_date",
+            "title"
+        ],
+        "key_text": [
+            "category",
+            "title",
+            "experience"
+        ],
+        "value_text": [
+            "experience"
+        ]
+    },
+    "Sample23_Impressions": {
+        "active": "N",
+        "input": "csv",
+        "data_type": "chromadb",
+        "bucket": "Sample23_Impressions",
+        "data_name": "書き手サロン：印象に残ったもの（言葉・場面・場所）（persona 列で書き手を分ける）",
+        "file_path": "user/common/csv/",
+        "file_name": "Sample23_Impressions.csv",
+        "field_items": [
+            "persona",
+            "create_date",
+            "subject",
+            "place",
+            "impression"
+        ],
+        "category_items": [],
+        "title": [
+            "create_date",
+            "subject"
+        ],
+        "key_text": [
+            "subject",
+            "place",
+            "impression"
+        ],
+        "value_text": [
+            "impression"
+        ]
+    },
+    "Sample24_Posts": {
+        "active": "N",
+        "input": "csv",
+        "data_type": "chromadb",
+        "bucket": "Sample24_Posts",
+        "data_name": "書き手サロン：自分の投稿・つぶやき（persona 列で書き手を分ける）",
+        "file_path": "user/common/csv/",
+        "file_name": "Sample24_Posts.csv",
+        "field_items": [
+            "persona",
+            "create_date",
+            "media",
+            "post"
+        ],
+        "category_items": [],
+        "title": [
+            "create_date",
+            "post"
+        ],
+        "key_text": [
+            "media",
+            "post"
+        ],
+        "value_text": [
+            "post"
+        ]
+    },
+    "Sample25_Works": {
+        "active": "N",
+        "input": "csv",
+        "data_type": "chromadb",
+        "bucket": "Sample25_Works",
+        "data_name": "書き手サロン：これまでに書いた作品の要旨（persona 列で書き手を分ける）",
+        "file_path": "user/common/csv/",
+        "file_name": "Sample25_Works.csv",
+        "field_items": [
+            "persona",
+            "create_date",
+            "theme",
+            "publisher",
+            "title",
+            "summary"
+        ],
+        "category_items": [],
+        "title": [
+            "create_date",
+            "title"
+        ],
+        "key_text": [
+            "theme",
+            "publisher",
+            "title",
+            "summary"
+        ],
+        "value_text": [
+            "summary"
+        ]
+    },
     "DigiMPGSystemGuide": {
         "active": "Y",
         "input": "excel",
