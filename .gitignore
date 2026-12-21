@@ -261,6 +261,10 @@ nohup.out
 # Claude
 .claude
 CLAUDE.md
+# Pointers that make Claude Code read docs/PERSONA_DESIGN_NOTES.md when it
+# works on agents or knowledge data in a fresh clone.
+!user/common/agent/CLAUDE.md
+!user/common/csv/CLAUDE.md
 
 # Custom (site-local) tool plugins under user/common/tool/local/
 # are user-authored and intentionally excluded from the repo.
