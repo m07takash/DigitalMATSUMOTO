@@ -1158,37 +1158,41 @@
                 ]
             }
         },
-        "RAG_QUERY_GENERATOR": [
-            {
-                "AGENT_FILE": "agent_5AQGenUserIntent.json",
-                "INHERIT": {
-                    "PERSONALITY": [
-                        "CHARACTER",
-                        "LANGUAGE"
-                    ],
-                    "KNOWLEDGE": [
-                        "Relations",
-                        "Experience"
-                    ]
+        "RAG_QUERY_GENERATOR": {
+            "MAX_CALLS": 2,
+            "FIXED": [],
+            "RANDOM": [
+                {
+                    "AGENT_FILE": "agent_5AQGenUserIntent.json",
+                    "INHERIT": {
+                        "PERSONALITY": [
+                            "CHARACTER",
+                            "LANGUAGE"
+                        ],
+                        "KNOWLEDGE": [
+                            "Relations",
+                            "Experience"
+                        ]
+                    }
+                },
+                "agent_5BQGenGeneralKeywords.json",
+                {
+                    "AGENT_FILE": "agent_5CQGenAgentInterest.json",
+                    "INHERIT": {
+                        "PERSONALITY": [
+                            "CHARACTER",
+                            "LANGUAGE",
+                            "BIG5"
+                        ],
+                        "KNOWLEDGE": [
+                            "Relations",
+                            "Impressions",
+                            "Tweets"
+                        ]
+                    }
                 }
-            },
-            "agent_5BQGenGeneralKeywords.json",
-            {
-                "AGENT_FILE": "agent_5CQGenAgentInterest.json",
-                "INHERIT": {
-                    "PERSONALITY": [
-                        "CHARACTER",
-                        "LANGUAGE",
-                        "BIG5"
-                    ],
-                    "KNOWLEDGE": [
-                        "Relations",
-                        "Impressions",
-                        "Tweets"
-                    ]
-                }
-            }
-        ],
+            ]
+        },
         "SESSION_NAME": "agent_61SessionName.json",
         "THINKING": {
             "AGENT_FILE": "agent_50Thinking.json",

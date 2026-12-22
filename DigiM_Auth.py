@@ -20,6 +20,61 @@ system_setting_dict = dmu.read_yaml_file("setting.yaml")
 mst_folder_path = system_setting_dict["MST_FOLDER"]
 
 
+# Menu permissions in users.<id>.Allowed, with the value a user gets when the
+# key is absent. An Admin gets every menu unless the master sets it to false.
+ALLOWED_MENUS = {
+    "Session Archive": True,
+    "RAG Management": True,
+    "Knowledge Explorer": True,
+    "User Memory Explorer": False,
+    "Performance Explorer": False,
+    "Evaluation": False,
+    "Support Eval": True,
+    "Scheduler": False,
+    "Master Maintenance": False,
+    "Agent Maintenance": False,
+    "Conversation Settings": True,
+    "Feedback": True,
+    "Details": True,
+    "Analytics Knowledge": True,
+    "Analytics Compare": True,
+    "WEB Search": True,
+    "Book": True,
+    "Download Md": True,
+    "Web API": True,
+    "User Memory": True,
+}
+# Keys written before a screen was renamed; still read.
+ALLOWED_OLD_KEYS = {"Performance Explorer": "Agent Performance Explorer"}
+# Allowed keys that are settings, not menus.
+ALLOWED_SETTING_KEYS = {"User Memory Layers"}
+
+
+def user_groups(user_info):
+    raw = (user_info or {}).get("Group", "")
+    if isinstance(raw, list):
+        return [g for g in raw if g]
+    return [raw] if raw else []
+
+
+def effective_allowed(user_info):
+    """The user's Allowed with every menu filled in: an Admin gets true unless
+    the master says false; others get the master value, else the default.
+    Setting keys (User Memory Layers) pass through."""
+    raw = (user_info or {}).get("Allowed")
+    allowed = dict(raw) if isinstance(raw, dict) else {}
+    for new, old in ALLOWED_OLD_KEYS.items():
+        if new not in allowed and old in allowed:
+            allowed[new] = allowed[old]
+    admin = "Admin" in user_groups(user_info)
+    for k, default in ALLOWED_MENUS.items():
+        if admin:
+            allowed[k] = allowed.get(k) is not False
+        else:
+            allowed.setdefault(k, default)
+    return allowed
+
+
 def get_method():
     return (os.getenv("LOGIN_AUTH_METHOD") or "JSON").upper()
 

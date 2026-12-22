@@ -178,6 +178,16 @@ def validate(name: str, data) -> Tuple[List[str], List[str]]:
                 errors.append(f"{uid}: must be an object"); continue
             if not isinstance(u.get("Allowed", {}), dict):
                 errors.append(f"{uid}.Allowed: must be an object")
+            else:
+                # An Admin gets every menu not set to false, so a misspelt
+                # false leaves that menu open.
+                import DigiM_Auth as dma_auth
+                _known = set(dma_auth.ALLOWED_MENUS) | set(dma_auth.ALLOWED_OLD_KEYS.values()) | dma_auth.ALLOWED_SETTING_KEYS
+                for k, v in (u.get("Allowed") or {}).items():
+                    if k not in _known:
+                        warns.append(f"{uid}.Allowed.{k}: not a known menu")
+                    elif k not in dma_auth.ALLOWED_SETTING_KEYS and not isinstance(v, bool):
+                        warns.append(f"{uid}.Allowed.{k}: should be true or false")
             if not isinstance(u.get("Group", []), (list, str)):
                 errors.append(f"{uid}.Group: must be a list or a string")
     elif name == "prompt_templates":

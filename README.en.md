@@ -1003,7 +1003,7 @@ The default period is `ARCHIVE_DAYS` (`ARCHIVE_TURN_DAYS` for prune), the turns 
 | `PW` | Password (automatically converted to a bcrypt hash on first login) |
 | `Group` | User groups (array; see below) |
 | `Agent` | Agent file name used by default |
-| `Allowed` | Controls show/hide for each feature (`true`/`false`) |
+| `Allowed` | Controls show/hide for each feature (`true`/`false`). The Admin group gets every one as `true`; only the ones written as `false` are removed |
 | `Defaults` | Initial session values applied at login (see below, optional) |
 
 **Allowed setting items:**
@@ -1024,11 +1024,15 @@ The default period is `ARCHIVE_DAYS` (`ARCHIVE_TURN_DAYS` for prune), the turns 
 | `Scheduler` | Schedule management screen (register, edit, and immediately execute background jobs) |
 | `Master Maintenance` | Master editing screen (see "Editing in the WebUI" below). Default `false` |
 | `Agent Maintenance` | Agent editing screen (see "Editing in the WebUI" under "Agent configuration"). Default `false` |
+| `Performance Explorer` | Cross-conversation analysis screen (the old key `Agent Performance Explorer` is still read). Default `false` |
+| `Evaluation` | Evaluation test screen. Default `false` |
+| `Support Eval` | Support agent test screen (Support Agent Test) |
+| `Web API` | The sidebar's Web API panel (starts and stops the API server) |
 | `User Memory` | View / save / verification loop for User Memory (Hierarchical User Understanding) |
 | `User Memory Explorer` | User Memory analytics screen (cross-view / deep-dive + memory-grounded dialogue; see below). Default `false` |
 | `User Memory Layers` | (Non-bool; array.) Subset of `["persona","nowaday","history"]` enabled for this user. If unset, falls back to `USER_MEMORY_DEFAULT_LAYERS` |
 
-> Users in the Admin group can access all features regardless of the `Allowed` settings.
+> Users in the Admin group get every menu in the table above as `true`. Write only the menus to remove, as `false` (an Admin with no `Allowed` at all can use everything). A misspelt `false` has no effect and leaves the menu shown, so Master Maintenance warns about unknown keys.
 
 **Defaults setting items:**
 
@@ -2057,7 +2061,7 @@ Specifies Support Agents that assist the main dialogue. Each Support Agent is de
 | `ART_CRITICS` | Generates explanation / critique after image generation |
 | `EXTRACT_DATE` | Extracts date information from user input (used for RAG metadata search). **Legacy fallback path when `META_EXTRACT` is not registered** |
 | `META_EXTRACT` | Generalized meta extractor (`DATE` / `CATEGORY` / `NUMBER` / `TEXT` in a single call). Takes precedence over `EXTRACT_DATE` when both are registered. Produces one JSON object keyed by each `EXTRACTOR` name declared in `META_SEARCH.CONDITIONS[]` |
-| `RAG_QUERY_GENERATOR` | Generates auxiliary queries for RAG search from user input. **Accepts a single string or an array of generators** (see "Multiple RAG query generators" below) |
+| `RAG_QUERY_GENERATOR` | Generates auxiliary queries for RAG search from user input. **Accepts a single string, an array, or a section that sets fixed / random generators and how many to call** (see "Multiple RAG query generators" below) |
 | `THINKING` | Analyzes the user's question and dynamically decides on Habit selection / Web search / RAG query generation / Book addition / **Tool invocation** (when Thinking Mode is enabled). When `Skills` is included in Thinking Targets, the Thinking Agent inspects each SKILL entry (with its description) and, when it picks any, the dispatcher auto-switches the HABIT to `TOOL_PICK` and hands the narrowed tool list to the engine-agnostic dispatcher via `in_execution["_THINKING_TOOL_LIST"]`. **Multi-turn support**: setting `Max Thinking Turns > 1` enables the B-type loop — each turn's JSON carries a `sufficient` flag; when it is `false` the pipeline runs a **preview Web search** and feeds the result into the next Thinking turn. The loop breaks on `sufficient=true` or when the turn cap is reached. The preview search is reused by the main response path via `_WEB_SEARCH_CACHE` (no double-fire).<br>**Prompt-template placeholders**: `PROMPT_TEMPLATE."Thinking Agent"` embeds `{PreviousThinking}` (last turn's decision JSON) and `{WebSearchPreview}` (preview search text) — [user/common/tool/thinking.py](user/common/tool/thinking.py) substitutes them at runtime via `.replace()`. Preserve both placeholders + the `sufficient` field in the output JSON when customizing the template (removing them would cost the loop its memory across turns) |
 | `KNOWLEDGE_INTERPRET` | Invoked by the "Interpret with LLM" buttons under Analytics Results - Knowledge Utility. Reads the inventory CSV / similarity rank (+ optional scatter / bar images) and returns three sections: overall composition vs. this-query selection, contribution analysis using delta = response_sim − question_sim, and notable / improvement points. Back-data centric; images are optional for vision-capable models. |
 | `CITATION_INJECT` | After the main response is generated, this agent inserts `[N]` markers at sentences grounded in web URLs or BOOK chunks and appends a `## References` section. Fires automatically whenever a web URL or a BOOK chunk was used (KNOWLEDGE entries are not cited — they are treated as the agent's internalised knowledge). Defaults to a lightweight model (Claude-Haiku-4.5 / Gemini Flash Lite / GPT-5.4-mini). On LLM failure, falls back to leaving the body untouched and appending only the References list. **If the LLM output contains neither `[N]` markers nor a `## References` section, it is treated as "no correspondence" and the original body is kept verbatim** (protects the real answer when the LLM returns an apology instead of citations). |
@@ -2077,11 +2081,14 @@ Each `SUPPORT_AGENT` entry accepts the plain **string** form (as before) or a **
             "BOOK": ["History"]
         }
     },
-    "RAG_QUERY_GENERATOR": [
-        {"AGENT_FILE": "agent_5AQGenUserIntent.json",
-         "INHERIT": {"PERSONALITY": ["CHARACTER"], "KNOWLEDGE": ["Identity"]}},
-        "agent_5BQGenGeneralKeywords.json"
-    ],
+    "RAG_QUERY_GENERATOR": {
+        "MAX_CALLS": 1,
+        "FIXED": [
+            {"AGENT_FILE": "agent_5AQGenUserIntent.json",
+             "INHERIT": {"PERSONALITY": ["CHARACTER"], "KNOWLEDGE": ["Identity"]}}
+        ],
+        "RANDOM": ["agent_5BQGenGeneralKeywords.json", "agent_5CQGenAgentInterest.json"]
+    },
     "DIALOG_DIGEST": "agent_60DialogDigest.json"
 }
 ```
@@ -2105,28 +2112,54 @@ Each `SUPPORT_AGENT` entry accepts the plain **string** form (as before) or a **
 
 ##### Multiple RAG query generators (query variation × meta-search)
 
-Register `RAG_QUERY_GENERATOR` as an **array** and each generator produces **one query from its own angle**; every generated query enters the vector search as its own `QUERY_SEQ`. More query variation, combined with [META_SEARCH](#meta_search-generalized-meta-search-period--category--number--partial-match-bonus) filtering, is what makes the vector search flexible and thorough.
+Register several generators in `RAG_QUERY_GENERATOR` and each one produces **one query from its own angle**; every generated query enters the vector search as its own `QUERY_SEQ`. More query variation, combined with [META_SEARCH](#meta_search-generalized-meta-search-period--category--number--partial-match-bonus) filtering, is what makes the vector search flexible and thorough.
 
 ```json
 "SUPPORT_AGENT": {
-    "RAG_QUERY_GENERATOR": [
-        "agent_5AQGenUserIntent.json",
-        "agent_5BQGenGeneralKeywords.json"
-    ]
-},
-"RAG_QUERY_GENERATOR_MAX_CALLS": 2
+    "RAG_QUERY_GENERATOR": {
+        "MAX_CALLS": 2,
+        "FIXED": [
+            "agent_5AQGenUserIntent.json"
+        ],
+        "RANDOM": [
+            "agent_5BQGenGeneralKeywords.json",
+            {"AGENT_FILE": "agent_5CQGenAgentInterest.json",
+             "INHERIT": {"PERSONALITY": ["CHARACTER"]}},
+            {"AGENT_FILE": "agent_5DQGenExample.json", "ACTIVE": false}
+        ]
+    }
+}
 ```
 
 | Key | Meaning |
 |---|---|
-| `SUPPORT_AGENT.RAG_QUERY_GENERATOR` | Generator agent filename(s). **Single string (legacy) or array** |
-| `RAG_QUERY_GENERATOR_MAX_CALLS` | Cap on generators invoked per turn (**default `2`**). Same top-level placement as `AGENT_SEARCH_MAX_CALLS` |
+| `MAX_CALLS` | How many `RANDOM` generators run per turn (**default `2`**; `0` runs the fixed ones only). **`FIXED` ones are not counted and always run** (the example runs 1 fixed + 2 random = 3) |
+| `FIXED` | Generators called on every turn |
+| `RANDOM` | Generators picked up to `MAX_CALLS` (how they are picked is below) |
 
-**Selection order**:
-1. **Thinking Mode** — with `RAG Query` in Thinking Targets, the Thinking Agent reads each generator's `PURPOSE` and returns a fitting combination as `rag_query_generators` (up to the cap). The prompt tells it to pick complementary angles rather than near-duplicates
-2. **Fallback (Thinking not used)** — a **random sample** of registered generators, up to the cap. Turns rotate through the registered angles instead of always hitting the first N in JSON order, so the same question can surface knowledge from different directions across turns
+Each entry in `FIXED` / `RANDOM` is a file name or a dict with these keys:
 
-Which path was taken is recorded in the log as `selection_mode` (`thinking` / `random`), visible in Detail Information.
+| Key | Meaning |
+|---|---|
+| `AGENT_FILE` | The generator agent file |
+| `INHERIT` | Borrow the main agent's PERSONALITY, KNOWLEDGE and BOOK (same syntax as [INHERIT](#inheriting-from-the-main-agent-into-a-support-agent-inherit)) |
+| `ACTIVE` | `false` skips the generator without removing the entry. Default `true` |
+| `ADD_TO_CONTEXT` | `true` also puts the generator's output **into the main agent's context as knowledge** (below). Default `false` (search query only) |
+| `RAG_NAME` | Name of that knowledge (shown in Detail Information and Knowledge Utility). Defaults to the generator's `NAME` |
+| `HEADER_TEMPLATE` | Text put before the block. None by default |
+| `CHUNK_TEMPLATE` | How the output is inserted. Fields: `{rag_name}` `{agent_name}` `{agent_file}` `{query}` `{response}` `{response_tokens}`. Default `"[{rag_name} / {agent_name}]\nQ: {query}\nA: {response}\n\n"` (same as AgentSearch) |
+| `LOG_TEMPLATE` | The line shown under [RAG context] in Detail Information. Same default as AgentSearch |
+| `TEXT_LIMITS` | Character limit of the block, header included; anything beyond it is cut off. Default `2000` |
+
+The older forms (one string, an array, one dict) still work and are all treated as `RANDOM`, capped by the agent-root `RAG_QUERY_GENERATOR_MAX_CALLS` (default `2`). In the section form `MAX_CALLS` is used and the root value is ignored (Agent Maintenance warns about it).
+
+**Selection order** (how `RANDOM` ones are picked):
+1. **Thinking Mode** — with `RAG Query` in Thinking Targets, the Thinking Agent reads the `PURPOSE` of each `RANDOM` generator and returns a fitting combination as `rag_query_generators` (up to `MAX_CALLS`). The prompt tells it to pick complementary angles rather than near-duplicates. `FIXED` ones run regardless, so Thinking is not shown them
+2. **Fallback (Thinking not used)** — a **random sample** of `MAX_CALLS` from `RANDOM`. Turns rotate through the registered angles instead of always hitting the first N in JSON order, so the same question can surface knowledge from different directions across turns
+
+Which path was taken is recorded in the log as `selection_mode` (`thinking` / `random`, or `fixed` when no `RANDOM` one ran), visible in Detail Information; fixed generators are marked `(fixed)`.
+
+**Adding the output to the context (`ADD_TO_CONTEXT`)**: a generator with `true` has its output used as a search query and also **added to the main agent's context as knowledge**, shaped like an AgentSearch result (after KNOWLEDGE). For example, a generator that lists the factual keywords of a question can hand them to the answer as points to cover. The output is recorded as a reference too, so it appears as one knowledge item under [RAG context] in Detail Information, in Knowledge Utility and in Reference Knowledge (and [RAG search query] shows `Added to context as: <RAG_NAME>`). Only generators called in that turn are added — a `RANDOM` one only on the turns it is picked.
 
 **Execution**: selected generators run in parallel via `ThreadPoolExecutor`, and all responses are embedded in a single `embed_texts_batch` call. One failing generator does not abort the others (warning logged).
 

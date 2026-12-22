@@ -56,7 +56,7 @@ def get_support_targets(agent_file):
     support_agent = agent.agent.get("SUPPORT_AGENT", {})
     targets = {}
     if "RAG_QUERY_GENERATOR" in support_agent:
-        sa_file = support_agent["RAG_QUERY_GENERATOR"]
+        sa_file = dme.primary_rag_query_generator(support_agent)
         engines = get_engines(sa_file)
         targets["intent"] = {"agent_file": sa_file, "engines": engines, "label": "RAG query generation"}
     if "EXTRACT_DATE" in support_agent:
@@ -83,7 +83,9 @@ def restore_cache(agent_file):
 
 def run_intent_eval(support_agent, engines, questions, question_vecs, progress_callback=None):
     """Evaluate RAG query generation."""
-    agent_file = support_agent["RAG_QUERY_GENERATOR"]
+    # One generator (the first FIXED, else the first RANDOM) per evaluation.
+    agent_file = dme.primary_rag_query_generator(support_agent)
+    support_agent = {**support_agent, "RAG_QUERY_GENERATOR": agent_file}
     session_id = _new_session_id()
     results = []
     total = len(engines) * len(questions)
@@ -349,7 +351,7 @@ def main():
     all_results = []
 
     if target in ("both", "intent"):
-        rag_agent_file = support_agent["RAG_QUERY_GENERATOR"]
+        rag_agent_file = dme.primary_rag_query_generator(support_agent)
         engines = get_engines(rag_agent_file)
         print(f"\n[RAG query generation] Agent: {rag_agent_file}")
         print(f"Engines: {engines}")

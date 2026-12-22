@@ -1661,8 +1661,10 @@ class DigiMSession:
                 if rag_qg.get("rag_query_hint"):
                     chat_detail_info += "Thinking hint: "+rag_qg["rag_query_hint"]+"\n"
                 if rag_qg.get("selection_mode"):
+                    _n_fixed = len(rag_qg.get("fixed") or [])
                     chat_detail_info += ("Selection: "+str(rag_qg["selection_mode"])
-                                         +" (max "+str(rag_qg.get("max_calls", "-"))+")\n")
+                                         +" (max "+str(rag_qg.get("max_calls", "-"))
+                                         +(" random + "+str(_n_fixed)+" fixed" if _n_fixed else "")+")\n")
                 # Several generator agents can run per turn, each producing its
                 # own query variation. `generators` holds them all; the flat
                 # fields mirror only the first one, so iterate the list when
@@ -1671,7 +1673,10 @@ class DigiMSession:
                 chat_detail_info += "Generators: "+str(len(_gens))+"\n"
                 for _i, _g in enumerate(_gens, 1):
                     chat_detail_info += "\n--- Query "+str(_i)+"/"+str(len(_gens))+" ---\n"
-                    chat_detail_info += "Agent: "+str(_g.get("agent_file", ""))+"\n"
+                    chat_detail_info += ("Agent: "+str(_g.get("agent_file", ""))
+                                         +(" (fixed)" if _g.get("role") == "fixed" else "")+"\n")
+                    if _g.get("context_rag_name"):
+                        chat_detail_info += "Added to context as: "+str(_g["context_rag_name"])+"\n"
                     chat_detail_info += "Model: "+str(_g.get("model", ""))+"\n"
                     if "duration_sec" in _g:
                         chat_detail_info += "Duration: "+str(_g["duration_sec"])+"s\n"

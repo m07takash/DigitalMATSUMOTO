@@ -49,7 +49,7 @@ SECTIONS = {
     "EXECUTION_DEFAULTS": (dict, False, "Initial values of Conversation Settings."),
     "FEEDBACK": (dict, True, "Where comments on answers are saved, and the columns."),
     "SUPPORT_AGENT": (dict, True, "Agents used for digests, queries, thinking and so on."),
-    "RAG_QUERY_GENERATOR_MAX_CALLS": (int, False, "Upper bound on generated RAG query calls."),
+    "RAG_QUERY_GENERATOR_MAX_CALLS": (int, False, "Old place of SUPPORT_AGENT.RAG_QUERY_GENERATOR.MAX_CALLS (used only by the list form)."),
     "AGENT_SEARCH_MAX_CALLS": (int, False, "Upper bound on Agent Search calls."),
 }
 _FEEDBACK_KEYS = {"ACTIVE", "SAVE_MODE", "SAVE_DB", "DEFAULT_CATEGORY", "FEEDBACK_ITEM_LIST", "FIELD_MAP"}
@@ -229,8 +229,74 @@ def delete_section(text: str, key: str) -> str:
 
 # ---------------------------------------------------------- validation --
 def _support_files(v):
+    if isinstance(v, dict) and "AGENT_FILE" not in v and ("FIXED" in v or "RANDOM" in v):
+        v = _as_entry_list(v.get("FIXED")) + _as_entry_list(v.get("RANDOM"))
     for e in v if isinstance(v, list) else [v]:
         yield dma.support_agent_file(e) if isinstance(e, (str, dict)) else None
+
+
+def _as_entry_list(v):
+    return [] if v is None else ([v] if isinstance(v, (str, dict)) else (v if isinstance(v, list) else [None]))
+
+
+_RQG_SECTION_KEYS = {"MAX_CALLS", "FIXED", "RANDOM"}
+_RQG_ENTRY_KEYS = {"AGENT_FILE", "INHERIT", "ACTIVE", "ADD_TO_CONTEXT", "RAG_NAME",
+                   "HEADER_TEMPLATE", "CHUNK_TEMPLATE", "LOG_TEMPLATE", "TEXT_LIMITS"}
+_RQG_FIELDS = {"rag_name": "", "agent_name": "", "agent_file": "", "query": "", "response": "", "response_tokens": 0}
+
+
+def _check_rag_query_generator(data, errors, warns):
+    raw = (data.get("SUPPORT_AGENT") or {}).get("RAG_QUERY_GENERATOR")
+    if raw is None:
+        return
+    w = "SUPPORT_AGENT.RAG_QUERY_GENERATOR"
+    if isinstance(raw, dict) and "AGENT_FILE" not in raw:
+        for k in sorted(set(raw) - _RQG_SECTION_KEYS):
+            warns.append(f"{w}.{k}: not a known key (MAX_CALLS / FIXED / RANDOM)")
+        if "MAX_CALLS" in raw and not (isinstance(raw["MAX_CALLS"], int) and not isinstance(raw["MAX_CALLS"], bool)
+                                       and raw["MAX_CALLS"] >= 0):
+            errors.append(f"{w}.MAX_CALLS: must be an integer of 0 or more")
+        if "RAG_QUERY_GENERATOR_MAX_CALLS" in data:
+            warns.append(f"RAG_QUERY_GENERATOR_MAX_CALLS: ignored, {w}.MAX_CALLS is used")
+        groups = {"FIXED": _as_entry_list(raw.get("FIXED")), "RANDOM": _as_entry_list(raw.get("RANDOM"))}
+        if not (groups["FIXED"] or groups["RANDOM"]):
+            warns.append(f"{w}: neither FIXED nor RANDOM lists a generator")
+    else:
+        groups = {"": _as_entry_list(raw)}
+    seen = {}
+    for g, entries in groups.items():
+        for i, e in enumerate(entries):
+            at = f"{w}.{g}[{i}]" if g else (f"{w}[{i}]" if isinstance(raw, list) else w)
+            if not isinstance(e, dict):
+                if isinstance(e, str) and e:
+                    seen.setdefault(e, []).append(g)
+                continue
+            for k in sorted(set(e) - _RQG_ENTRY_KEYS):
+                warns.append(f"{at}.{k}: not a known key")
+            if e.get("AGENT_FILE"):
+                seen.setdefault(e["AGENT_FILE"], []).append(g)
+            for k in ("ACTIVE", "ADD_TO_CONTEXT"):
+                if k in e and not isinstance(e[k], bool):
+                    errors.append(f"{at}.{k}: must be true or false")
+            for k in ("RAG_NAME", "HEADER_TEMPLATE", "CHUNK_TEMPLATE", "LOG_TEMPLATE"):
+                if k in e and not isinstance(e[k], str):
+                    errors.append(f"{at}.{k}: must be text")
+            if "TEXT_LIMITS" in e and not (isinstance(e["TEXT_LIMITS"], int) and not isinstance(e["TEXT_LIMITS"], bool)
+                                           and e["TEXT_LIMITS"] > 0):
+                errors.append(f"{at}.TEXT_LIMITS: must be a positive integer")
+            for k in ("CHUNK_TEMPLATE", "LOG_TEMPLATE"):
+                if isinstance(e.get(k), str):
+                    try:
+                        e[k].format(**_RQG_FIELDS, similarity_prompt=0, similarity_response=0, bucket="",
+                                    id="", query_seq="", query_mode="", title="")
+                    except (KeyError, IndexError, ValueError) as _x:
+                        errors.append(f"{at}.{k}: {_x!r} — usable fields: " + ", ".join(sorted(_RQG_FIELDS)))
+            ctx_keys = [k for k in ("RAG_NAME", "HEADER_TEMPLATE", "CHUNK_TEMPLATE", "LOG_TEMPLATE", "TEXT_LIMITS") if k in e]
+            if ctx_keys and not e.get("ADD_TO_CONTEXT"):
+                warns.append(f"{at}: {', '.join(ctx_keys)} not used while ADD_TO_CONTEXT is not true")
+    for f, where in seen.items():
+        if len(where) > 1:
+            warns.append(f"{w}: {f!r} is listed more than once" + (" (FIXED and RANDOM)" if set(where) == {"FIXED", "RANDOM"} else ""))
 
 
 def _check_engine(data, errors, warns):
@@ -467,6 +533,7 @@ def validate(file: str, data) -> Tuple[List[str], List[str]]:
     _check_skill(data, errors, warns)
     _check_feedback(data, errors, warns)
 
+    _check_rag_query_generator(data, errors, warns)
     for k, v in data["SUPPORT_AGENT"].items():
         for f in _support_files(v):
             if f is None:

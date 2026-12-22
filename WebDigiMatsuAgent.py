@@ -346,7 +346,7 @@ def set_login_user_to_session(user_id: str, user_info: dict):
         "Name": user_info.get("Name", ""),
         "Group": groups,
         "Agent": user_info.get("Agent", ""),
-        "Allowed": user_info.get("Allowed", {}),
+        "Allowed": dma_auth.effective_allowed(user_info),
         "Defaults": user_info.get("Defaults", {})
     }
     st.session_state.user_id = user_id
@@ -360,8 +360,9 @@ def set_login_user_to_session(user_id: str, user_info: dict):
     else:
         default_agent_data = dmu.read_json_file(st.session_state.login_user["Agent"], agent_folder_path)
         st.session_state.default_agent = default_agent_data["DISPLAY_NAME"]
-    if st.session_state.login_user["Allowed"]:
-        user_allowed_parameter(st.session_state.login_user["Allowed"])
+    # Always applied: it holds every menu, so an Admin with no Allowed in the
+    # master still gets them all.
+    user_allowed_parameter(st.session_state.login_user["Allowed"])
     # Per-user session defaults (users.json → Defaults). Applied *after* the
     # general session_state init so a logged-in user's preferred toggles
     # override the app-wide defaults (which run on first render before login).

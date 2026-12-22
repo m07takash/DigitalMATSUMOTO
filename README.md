@@ -1007,7 +1007,7 @@ CosmosDB モードで起動しつつパッケージが未インストールの�
 | `PW` | パスワード（初回ログイン時にbcryptハッシュ値へ自動変換される） |
 | `Group` | ユーザーグループ（配列。後述） |
 | `Agent` | デフォルトで使用するエージェントファイル名 |
-| `Allowed` | 各機能の表示/非表示を制御（`true`/`false`） |
+| `Allowed` | 各機能の表示/非表示を制御（`true`/`false`）。Admin グループは全部 `true` で、`false` と書いたものだけ外れる |
 | `Defaults` | ログイン時にセッションへ適用される初期値（後述、任意） |
 
 **Allowedの設定項目：**
@@ -1028,11 +1028,15 @@ CosmosDB モードで起動しつつパッケージが未インストールの�
 | `Scheduler` | スケジュール管理画面（バックグラウンドジョブの登録・編集・即時実行） |
 | `Master Maintenance` | マスタの編集画面（後述「WebUI での編集」）。既定 `false` |
 | `Agent Maintenance` | エージェントの編集画面（「エージェントの設定」の「WebUI での編集」）。既定 `false` |
+| `Performance Explorer` | 会話の横断分析画面（旧キー `Agent Performance Explorer` も読む）。既定 `false` |
+| `Evaluation` | 評価テスト画面。既定 `false` |
+| `Support Eval` | サポートエージェントのテスト画面（Support Agent Test） |
+| `Web API` | サイドバーの Web API（API サーバーの起動・停止） |
 | `User Memory` | ユーザーメモリ（階層的ユーザー理解）の表示・保存・検証ループ |
 | `User Memory Explorer` | ユーザーメモリ分析画面（横断/深掘り + メモリ接地対話、後述）。既定 `false` |
 | `User Memory Layers` | （bool以外。配列）このユーザーが有効化する層 `["persona","nowaday","history"]` のサブセット。未設定なら `USER_MEMORY_DEFAULT_LAYERS` |
 
-> Adminグループのユーザーは `Allowed` の設定に関わらず全機能にアクセスできます。
+> Adminグループのユーザーは、上の表のメニューが全部 `true` になります。`Allowed` には外したいメニューだけ `false` で書いてください（`Allowed` が無くても全部使えます）。綴りを間違えた `false` は効かずにメニューが出たままになるので、Master Maintenance が知らないキーを警告します。
 
 **Defaultsの設定項目：**
 
@@ -2088,7 +2092,7 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
 | `ART_CRITICS` | 画像生成後の解説・批評を生成 |
 | `EXTRACT_DATE` | ユーザー入力から日付情報を抽出（RAGのメタデータ検索に使用）。**汎用の `META_EXTRACT` が登録されていない場合の後方互換パス** |
 | `META_EXTRACT` | 汎用メタ抽出（`DATE` / `CATEGORY` / `NUMBER` / `TEXT` を 1 コールで抽出）。登録すると `EXTRACT_DATE` より優先されます。`META_SEARCH.CONDITIONS[]` の `EXTRACTOR` キーごとに値を返す JSON を生成 |
-| `RAG_QUERY_GENERATOR` | ユーザー入力からRAG検索用の補助クエリを生成。**単一の文字列でも、複数ジェネレータの配列でも指定可**（下記「複数 RAG クエリジェネレータ」参照） |
+| `RAG_QUERY_GENERATOR` | ユーザー入力からRAG検索用の補助クエリを生成。**単一の文字列・配列のほか、固定／ランダムと呼び出し数をまとめたセクション形式で指定可**（下記「複数 RAG クエリジェネレータ」参照） |
 | `THINKING` | ユーザーの質問を分析し、Habit選択・Web検索・RAGクエリ生成・Book追加・**Tool呼び出し** を動的に判定（Thinking Mode有効時）。Thinking Targets に `Skills` を含めているとき、Thinking Agent は SKILL 一覧の名前 + description を見て「この質問にどの tool を呼ぶか」を判定し、選ばれた場合は自動で HABIT を `TOOL_PICK` に切り替えて engine-agnostic dispatcher に narrow 済み tool リストを渡す（`in_execution["_THINKING_TOOL_LIST"]` 経由）。**マルチターン対応**: `Max Thinking Turns > 1` にすると、各ターンの Thinking JSON の `sufficient=false` を検知して**予備 Web 検索**を実行 → 結果を次ターンの Thinking プロンプトに渡す B型ループ が動作。`sufficient=true` か上限到達で break。予備検索は `_WEB_SEARCH_CACHE` 経由でメイン応答パスに流用（二重発火なし）。<br>**プロンプトテンプレの placeholder**: `PROMPT_TEMPLATE.Thinking Agent` は `{PreviousThinking}` (前ターンの判定 JSON) と `{WebSearchPreview}` (予備検索結果テキスト) を含み、[user/common/tool/thinking.py](user/common/tool/thinking.py) が実行時に `.replace()` で差し込みます。カスタマイズする際はこの2つの placeholder を残してください（削除すると 2ターン目以降が前情報無しで走ることになります）。出力 JSON にも `sufficient` フィールドを含めることが必須 |
 | `KNOWLEDGE_INTERPRET` | Analytics Results - Knowledge Utility の「LLM解釈」ボタンが押されたときに、CSV/類似度ランク（+任意で散布図画像）を読んで「全体構成と今回の選択傾向」「貢献度分析（回答距離−質問距離）」「注目点・改善示唆」を返す（バックデータ中心・Vision任意） |
 | `CITATION_INJECT` | 本回答生成後、Web検索URLとBOOKチャンクを引用ソースとして `[N]` マーカーを本文末文に挿入し、末尾に `## References` セクションを付与する。Web検索URL or BOOKチャンクのどちらかが使われていれば自動発火（KNOWLEDGE は対象外）。デフォルトは Claude-Haiku-4.5 等の軽量モデル。LLM失敗時は本文不変で References のみ追加するフォールバックあり。**LLM出力に `[N]` マーカーも `## References` も含まれない場合は「対応関係なし」とみなして元の本文をそのまま維持**（LLMが弁解文を返しても元回答が守られる） |
@@ -2108,11 +2112,14 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
             "BOOK": ["History"]
         }
     },
-    "RAG_QUERY_GENERATOR": [
-        {"AGENT_FILE": "agent_5AQGenUserIntent.json",
-         "INHERIT": {"PERSONALITY": ["CHARACTER"], "KNOWLEDGE": ["Identity"]}},
-        "agent_5BQGenGeneralKeywords.json"
-    ],
+    "RAG_QUERY_GENERATOR": {
+        "MAX_CALLS": 1,
+        "FIXED": [
+            {"AGENT_FILE": "agent_5AQGenUserIntent.json",
+             "INHERIT": {"PERSONALITY": ["CHARACTER"], "KNOWLEDGE": ["Identity"]}}
+        ],
+        "RANDOM": ["agent_5BQGenGeneralKeywords.json", "agent_5CQGenAgentInterest.json"]
+    },
     "DIALOG_DIGEST": "agent_60DialogDigest.json"
 }
 ```
@@ -2136,28 +2143,54 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
 
 ##### 複数 RAG クエリジェネレータ（クエリのバリエーション × メタ検索）
 
-`RAG_QUERY_GENERATOR` に**配列**でジェネレータを登録すると、それぞれが**異なる切り口の検索クエリを 1 本ずつ生成**し、各クエリが独立した `QUERY_SEQ` としてベクトル検索に投入されます。クエリのバリエーションを増やすことで、[META_SEARCH](#meta_search汎用メタ検索期間--カテゴリ--数値--部分一致でボーナス) の絞り込みと組み合わせたときのベクトル検索の柔軟性・網羅性が上がります。
+`RAG_QUERY_GENERATOR` に複数のジェネレータを登録すると、それぞれが**異なる切り口の検索クエリを 1 本ずつ生成**し、各クエリが独立した `QUERY_SEQ` としてベクトル検索に投入されます。クエリのバリエーションを増やすことで、[META_SEARCH](#meta_search汎用メタ検索期間--カテゴリ--数値--部分一致でボーナス) の絞り込みと組み合わせたときのベクトル検索の柔軟性・網羅性が上がります。
 
 ```json
 "SUPPORT_AGENT": {
-    "RAG_QUERY_GENERATOR": [
-        "agent_5AQGenUserIntent.json",
-        "agent_5BQGenGeneralKeywords.json"
-    ]
-},
-"RAG_QUERY_GENERATOR_MAX_CALLS": 2
+    "RAG_QUERY_GENERATOR": {
+        "MAX_CALLS": 2,
+        "FIXED": [
+            "agent_5AQGenUserIntent.json"
+        ],
+        "RANDOM": [
+            "agent_5BQGenGeneralKeywords.json",
+            {"AGENT_FILE": "agent_5CQGenAgentInterest.json",
+             "INHERIT": {"PERSONALITY": ["CHARACTER"]}},
+            {"AGENT_FILE": "agent_5DQGenExample.json", "ACTIVE": false}
+        ]
+    }
+}
 ```
 
 | キー | 意味 |
 |---|---|
-| `SUPPORT_AGENT.RAG_QUERY_GENERATOR` | ジェネレータのエージェントファイル名。**単一文字列（従来形）も配列も可** |
-| `RAG_QUERY_GENERATOR_MAX_CALLS` | 1 ターンで呼ぶジェネレータ数の上限（**既定 `2`**）。`AGENT_SEARCH_MAX_CALLS` と同じトップレベル配置 |
+| `MAX_CALLS` | `RANDOM` から 1 ターンに呼ぶ数（**既定 `2`**、`0` で固定だけ）。**`FIXED` はこの数に含めず、毎ターン必ず呼ぶ**（上の例では固定 1 本＋ランダム 2 本＝3 本） |
+| `FIXED` | 毎ターン必ず呼ぶジェネレータ |
+| `RANDOM` | `MAX_CALLS` の数まで選んで呼ぶジェネレータ（選び方は下記） |
 
-**選定ロジック**（優先順）:
-1. **Thinking Mode** — Thinking Targets に `RAG Query` を含めると、Thinking Agent が各ジェネレータの `PURPOSE` を読んで**質問に合う組合せ**を `rag_query_generators` として返す（上限個数まで）。「似た切り口ばかり選ばず補完的な視点を選べ」とプロンプトで指示済み
-2. **フォールバック（Thinking 未使用時）** — 登録済みジェネレータから**ランダムに上限個数分をサンプリング**。毎回 JSON の先頭 N 個に固定されず、ターンを重ねるうちに登録した切り口を一巡するので、同じ質問でも違う角度の知識が拾えます
+`FIXED` / `RANDOM` の各エントリは、ファイル名の文字列か、次のキーを持つ dict です。
 
-どちらで選ばれたかは Detail Information のログ (`selection_mode`: `thinking` / `random`) で確認できます。
+| キー | 意味 |
+|---|---|
+| `AGENT_FILE` | ジェネレータのエージェントファイル |
+| `INHERIT` | メインエージェントの PERSONALITY・KNOWLEDGE・BOOK を引き継ぐ（[INHERIT](#サポートエージェントへのメインエージェント継承inherit) と同じ書き方） |
+| `ACTIVE` | `false` で呼ばない（エントリを消さずに外せる）。省略時は `true` |
+| `ADD_TO_CONTEXT` | `true` で、そのジェネレータの出力を**メインエージェントの知識としてコンテキストに組み込む**（下記）。省略時は `false`（検索クエリにだけ使う） |
+| `RAG_NAME` | 組み込むときの知識の名前（Detail Information・Knowledge Utility に出る）。省略時はジェネレータの `NAME` |
+| `HEADER_TEMPLATE` | 組み込むブロックの先頭に付ける文。省略時は無し |
+| `CHUNK_TEMPLATE` | 出力の差し込み方。`{rag_name}` `{agent_name}` `{agent_file}` `{query}` `{response}` `{response_tokens}` が使える。省略時は `"[{rag_name} / {agent_name}]\nQ: {query}\nA: {response}\n\n"`（AgentSearch と同じ） |
+| `LOG_TEMPLATE` | Detail Information の [RAG context] に出す1行。省略時は AgentSearch と同じ |
+| `TEXT_LIMITS` | 組み込むブロック（ヘッダーを含む）の文字数の上限。超えた分は切り捨てる。省略時は `2000` |
+
+従来の書き方（単一文字列・配列・dict 1つ）もそのまま動き、全部 `RANDOM` として扱います。このときの呼び出し数はトップレベルの `RAG_QUERY_GENERATOR_MAX_CALLS`（既定 `2`）です。セクション形式では `MAX_CALLS` を使い、トップレベルの値は無視します（Agent Maintenance が警告します）。
+
+**選定ロジック**（`RANDOM` の選び方。優先順）:
+1. **Thinking Mode** — Thinking Targets に `RAG Query` を含めると、Thinking Agent が `RANDOM` の各ジェネレータの `PURPOSE` を読んで**質問に合う組合せ**を `rag_query_generators` として返す（`MAX_CALLS` まで）。「似た切り口ばかり選ばず補完的な視点を選べ」とプロンプトで指示済み。`FIXED` は選ぶまでもなく呼ぶので、Thinking には見せない
+2. **フォールバック（Thinking 未使用時）** — `RANDOM` から**ランダムに `MAX_CALLS` 個をサンプリング**。毎回 JSON の先頭 N 個に固定されず、ターンを重ねるうちに登録した切り口を一巡するので、同じ質問でも違う角度の知識が拾えます
+
+どちらで選ばれたかは Detail Information のログ (`selection_mode`: `thinking` / `random`。`RANDOM` を呼ばなかったときは `fixed`) で確認できます。固定で呼んだジェネレータには `(fixed)` が付きます。
+
+**出力をコンテキストに組み込む（`ADD_TO_CONTEXT`）**: `true` のジェネレータは、出力が検索クエリに使われるのに加えて、AgentSearch の結果と同じ形で**メインエージェントのコンテキストに知識として入ります**（KNOWLEDGE の後ろ）。たとえば「質問から事実側のキーワードを挙げる」ジェネレータの出力を、回答で押さえるべき観点としてそのまま渡せます。組み込んだ出力は参照としても記録されるので、Detail Information の [RAG context]・Knowledge Utility・Reference Knowledge に1件の知識として出ます（Detail の [RAG search query] にも `Added to context as: <RAG_NAME>` と出ます）。組み込むのは**そのターンで呼ばれたジェネレータだけ**で、`RANDOM` に入れたものは選ばれたターンにだけ入ります。
 
 **実行**: 選ばれたジェネレータは `ThreadPoolExecutor` で**並列実行**され、全応答をまとめて 1 回の `embed_texts_batch` でベクトル化します（逐次より高速）。1 つが失敗しても他は生き残り、警告ログのみ残します。
 

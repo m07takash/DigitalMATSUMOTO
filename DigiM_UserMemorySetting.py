@@ -41,9 +41,7 @@ def get_system_default_layers() -> list:
 
 def is_user_memory_allowed(user_id: str) -> bool:
     """Whether the user is allowed to edit User Memory (Allowed.User Memory=True)."""
-    rec = _get_user_record(user_id)
-    allowed = rec.get("Allowed") or {}
-    return bool(allowed.get(ALLOWED_PERMISSION_KEY, False))
+    return bool(dma_auth.effective_allowed(_get_user_record(user_id)).get(ALLOWED_PERMISSION_KEY))
 
 
 def load_user_setting(user_id: str) -> dict:

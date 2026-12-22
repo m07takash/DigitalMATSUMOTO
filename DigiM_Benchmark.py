@@ -65,7 +65,9 @@ def restore_cache(agent_file):
 
 def run_intent_benchmark(support_agent, engines, questions, question_vecs):
     """Benchmark _build_intent_queries."""
-    agent_file = support_agent["RAG_QUERY_GENERATOR"]
+    # One generator (the first FIXED, else the first RANDOM) per benchmark.
+    agent_file = dme.primary_rag_query_generator(support_agent)
+    support_agent = {**support_agent, "RAG_QUERY_GENERATOR": agent_file}
     results = []
 
     for engine_name in engines:
@@ -270,7 +272,7 @@ def main():
     all_results = []
 
     if target in ("both", "intent"):
-        rag_agent_file = support_agent["RAG_QUERY_GENERATOR"]
+        rag_agent_file = dme.primary_rag_query_generator(support_agent)
         engines = get_engines(rag_agent_file)
         print(f"\n[RAG query generation] Agent: {rag_agent_file}")
         print(f"Engines: {engines}")

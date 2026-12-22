@@ -123,32 +123,68 @@ def _resolve_contents(contents_setting, in_contents, results):
     return contents_setting
 
 # B-4: RAG search-query generation phase (parallelization hook in C-1)
-def _resolve_rag_query_generators(support_agent, parent_agent_data=None):
-    """Normalize `SUPPORT_AGENT.RAG_QUERY_GENERATOR` into a list of agent
-    filenames. Accepts the legacy single-string form, the list form, and
-    per-entry `{"AGENT_FILE": ..., "INHERIT": {...}}` dicts — the latter
-    come back as `SupportAgentRef` (a str carrying the parent overlay), so
-    downstream name comparisons keep working."""
+def _rag_query_generator_section(support_agent):
+    """`SUPPORT_AGENT.RAG_QUERY_GENERATOR` as (fixed entries, random entries,
+    MAX_CALLS or None). The section form is
+        {"MAX_CALLS": 2, "FIXED": [...], "RANDOM": [...]}
+    Older forms — one file name, a list, or one {"AGENT_FILE": ...} — are all
+    RANDOM, capped by the agent-root RAG_QUERY_GENERATOR_MAX_CALLS."""
     raw = (support_agent or {}).get("RAG_QUERY_GENERATOR")
     if not raw:
-        return []
-    items = [raw] if isinstance(raw, (str, dict)) else (raw if isinstance(raw, list) else [])
-    out = []
-    for x in items:
-        if not x:
-            continue
-        resolved = dma.resolve_support_agent(x, parent_agent_data)
-        if resolved:
-            out.append(resolved)
-    return out
+        return [], [], None
+
+    def _as_list(v):
+        return [v] if isinstance(v, (str, dict)) else (v if isinstance(v, list) else [])
+
+    if isinstance(raw, dict) and "AGENT_FILE" not in raw:
+        return _as_list(raw.get("FIXED")), _as_list(raw.get("RANDOM")), raw.get("MAX_CALLS")
+    return [], _as_list(raw), None
 
 
-def _rag_generator_max_calls(agent):
-    """Agent-JSON top-level `RAG_QUERY_GENERATOR_MAX_CALLS` (mirrors the
-    existing `AGENT_SEARCH_MAX_CALLS` convention). Defaults to 2 so an
-    agent registering several generators gets query variation out of the
-    box; a single-generator agent is unaffected (the cap just never binds)."""
+def _rag_query_generator_pools(support_agent, parent_agent_data=None):
+    """([(ref, entry), ...] fixed, [(ref, entry), ...] random) of the active
+    generators. `ref` is the filename, a `SupportAgentRef` when the entry has
+    INHERIT; `entry` is the entry's own settings ({} for a bare file name)."""
+    fixed, random_, _ = _rag_query_generator_section(support_agent)
+
+    def _resolve(entries):
+        out = []
+        for x in entries:
+            if not x or (isinstance(x, dict) and x.get("ACTIVE") is False):
+                continue
+            ref = dma.resolve_support_agent(x, parent_agent_data)
+            if ref:
+                out.append((ref, x if isinstance(x, dict) else {}))
+        return out
+
+    return _resolve(fixed), _resolve(random_)
+
+
+def _resolve_rag_query_generators(support_agent, parent_agent_data=None):
+    """Every active generator, fixed ones first, as agent filenames
+    (`SupportAgentRef` when the entry carries INHERIT)."""
+    fixed, random_ = _rag_query_generator_pools(support_agent, parent_agent_data)
+    return [r for r, _ in fixed + random_]
+
+
+def primary_rag_query_generator(support_agent):
+    """The one generator a single-agent tool (benchmark, support eval) runs:
+    the first fixed one, else the first random one. Plain filename."""
+    fixed, random_ = _rag_query_generator_pools(support_agent)
+    first = (fixed + random_)[:1]
+    return str(first[0][0]) if first else ""
+
+
+def _rag_generator_max_calls(agent, support_agent=None):
+    """How many RANDOM generators a turn calls (fixed ones always run on
+    top). `MAX_CALLS` in the section form; the older agent-root
+    `RAG_QUERY_GENERATOR_MAX_CALLS` otherwise. Defaults to 2."""
+    if support_agent is None:
+        support_agent = ((getattr(agent, "agent", {}) or {}).get("SUPPORT_AGENT") or {})
+    _, _, section_max = _rag_query_generator_section(support_agent)
     try:
+        if section_max is not None:
+            return max(0, int(section_max))
         _raw = (getattr(agent, "agent", {}) or {}).get("RAG_QUERY_GENERATOR_MAX_CALLS", 2)
         return max(1, int(_raw))
     except (TypeError, ValueError):
@@ -175,34 +211,43 @@ def _build_rag_generator_info(generators):
 def _build_intent_queries(service_info, user_info, session_id, session_name, support_agent,
                           user_query, memories_selected, situation_prompt, query_vec, RAG_query_gene,
                           rag_query_hint="", user_memory_context="", memory_use=True,
-                          agent=None, thinking_generators=None):
+                          agent=None, thinking_generators=None, context_out=None):
     """Generate RAG search queries (intent) and return extra queries, vectors, logs.
 
     Multiple generator agents can be registered; each produces one query
     variation, and each variation gets its own `query_seq` in the vector
     search — query variation × META_SEARCH is what gives the vector search
-    its flexibility. Generators run in parallel and are capped by
-    `RAG_QUERY_GENERATOR_MAX_CALLS` (default 2). Selection:
-      - Thinking picked some  -> use those (filtered to registered ones), in order
+    its flexibility. Generators run in parallel. FIXED ones always run;
+    of the RANDOM ones, up to MAX_CALLS (default 2) are picked:
+      - Thinking picked some  -> use those (filtered to the RANDOM ones), in order
       - otherwise             -> RANDOM sample up to the cap, so repeated turns
                                  rotate through the registered angles instead of
                                  always hitting the first N in JSON order
+    A generator whose entry says ADD_TO_CONTEXT also hands its output to the
+    answer as knowledge: its block goes into `context_out` as
+    {"context": text, "selected": [chunk]} (vectors must stay out of the log).
     """
-    generators = _resolve_rag_query_generators(
-        support_agent, getattr(agent, "agent", None))
-    if not (RAG_query_gene and generators):
+    fixed, pool = _rag_query_generator_pools(support_agent, getattr(agent, "agent", None))
+    if not (RAG_query_gene and (fixed or pool)):
         return [], [], {}
-    max_calls = _rag_generator_max_calls(agent)
-    picked = [g for g in (thinking_generators or []) if g in generators]
-    _selection_mode = "thinking"
-    if picked:
-        picked = picked[:max_calls]
+    max_calls = _rag_generator_max_calls(agent, support_agent)
+    _by_name = {str(r): (r, c) for r, c in pool}
+    from_thinking = []
+    for g in (thinking_generators or []):
+        if str(g) in _by_name and _by_name[str(g)] not in from_thinking:
+            from_thinking.append(_by_name[str(g)])
+    if from_thinking:
+        _selection_mode = "thinking"
+        picked_pool = from_thinking[:max_calls]
     else:
-        _selection_mode = "random"
-        _k = min(max_calls, len(generators))
-        picked = random.sample(list(generators), _k)
-    if not picked:
+        _selection_mode = "random" if pool and max_calls else "fixed"
+        picked_pool = random.sample(pool, min(max_calls, len(pool)))
+    picked_pairs = list(fixed) + [p for p in picked_pool if str(p[0]) not in {str(r) for r, _ in fixed}]
+    if not picked_pairs:
         return [], [], {}
+    picked = [r for r, _ in picked_pairs]
+    _roles = {str(r): "fixed" for r, _ in fixed}
+    _entry_of = {str(r): c for r, c in picked_pairs}
 
     t_start = datetime.now()
     # Append the hint from Thinking to the query, if any
@@ -233,6 +278,7 @@ def _build_intent_queries(service_info, user_info, session_id, session_name, sup
                     "error": str(_e)}
         return {"agent_file": gf, "model": model_name, "llm_response": response,
                 "prompt_token": ptok, "response_token": rtok,
+                "role": _roles.get(str(gf), "random"),
                 "duration_sec": round((datetime.now() - _t0).total_seconds(), 2)}
 
     if len(picked) == 1:
@@ -248,6 +294,19 @@ def _build_intent_queries(service_info, user_info, session_id, session_name, sup
                         "duration_sec": round((datetime.now() - t_start).total_seconds(), 2)}
     vecs = dmu.embed_texts_batch([r.replace("\n", "") for r in responses])
     duration = round((datetime.now() - t_start).total_seconds(), 2)
+    if context_out is not None:
+        _vec_of = {}
+        _vi = 0
+        for _g in gen_logs:
+            if (_g.get("llm_response") or "").strip():
+                _vec_of[id(_g)] = vecs[_vi] if _vi < len(vecs) else None
+                _vi += 1
+        for _g in gen_logs:
+            _cfg = _entry_of.get(str(_g.get("agent_file", ""))) or {}
+            if _cfg.get("ADD_TO_CONTEXT") and (_g.get("llm_response") or "").strip():
+                _blk = _generator_context_block(_g, _cfg, user_query, query_vec, _vec_of.get(id(_g)))
+                _g["context_rag_name"] = _blk["rag_name"]
+                context_out.append(_blk)
     # Flat fields mirror the FIRST generator so pre-existing readers (token
     # usage tab, API consumers) keep working; `generators` carries the full
     # per-agent detail.
@@ -261,8 +320,60 @@ def _build_intent_queries(service_info, user_info, session_id, session_name, sup
            "generators": gen_logs,
            "generator_count": len(responses),
            "selection_mode": _selection_mode,
-           "max_calls": max_calls}
+           "max_calls": max_calls,
+           "fixed": [str(r) for r, _ in fixed],
+           "random_pool": [str(r) for r, _ in pool]}
     return responses, vecs, log
+
+
+def _generator_context_block(gen_log, cfg, user_query, query_vec, response_vec):
+    """A query generator's output as a knowledge block, shaped like an
+    AgentSearch result so the context, Detail [RAG context], Knowledge Utility
+    and Reference Knowledge read it the same way."""
+    gf = str(gen_log.get("agent_file", ""))
+    response = gen_log.get("llm_response", "") or ""
+    try:
+        _gd = dma._read_agent_json(gf)
+        agent_name = _gd.get("NAME") or _gd.get("DISPLAY_NAME") or gf
+    except Exception:
+        agent_name = gf
+    rag_name = cfg.get("RAG_NAME") or agent_name
+    fields = {"rag_name": rag_name, "agent_name": agent_name, "agent_file": gf,
+              "query": user_query, "response": response, "response_tokens": len(response)}
+    try:
+        chunk = cfg.get("CHUNK_TEMPLATE", "[{rag_name} / {agent_name}]\nQ: {query}\nA: {response}\n\n").format(**fields)
+    except (KeyError, IndexError):
+        chunk = f"[{rag_name} / {agent_name}]\nQ: {user_query}\nA: {response}\n\n"
+    context = cfg.get("HEADER_TEMPLATE", "") + chunk
+    limit = cfg.get("TEXT_LIMITS", 2000)
+    try:
+        if len(context) > int(limit):
+            context = context[:int(limit)]
+    except (TypeError, ValueError):
+        pass
+    log_template = dmc._augment_log_template(cfg.get(
+        "LOG_TEMPLATE", "'rag':'{rag_name}', 'agent':'{agent_name}', 'tokens':'{response_tokens}'"))
+    sim_q = 0.0
+    try:
+        if query_vec is not None and response_vec is not None:
+            sim_q = round(dmu.calculate_similarity_vec(query_vec, response_vec, "Cosine"), 3)
+    except Exception:
+        pass
+    if response_vec is None:
+        try:
+            selected = [log_template.format(**fields)]
+        except (KeyError, IndexError):
+            selected = [f"rag={rag_name}, agent={agent_name}"]
+    else:
+        selected = [{
+            "rag_name": rag_name, "rag": rag_name, "bucket": "QueryGenerator", "DB": "QueryGenerator",
+            "id": gf, "ID": gf, "title": agent_name, "agent_name": agent_name, "agent_file": gf,
+            "query": user_query, "response": response, "response_tokens": len(response),
+            "category": agent_name, "value_text": response, "vector_data_value_text": response_vec,
+            "similarity_prompt": sim_q, "query_mode": "NORMAL", "QUERY_MODE": "NORMAL",
+            "query_seq": "0", "QUERY_SEQ": "0", "log_format": log_template,
+        }]
+    return {"rag_name": rag_name, "context": context, "selected": selected}
 
 # B-4: Metadata search phase (parallelization hook in C-1)
 def _situation_prompts(situation):
@@ -673,11 +784,10 @@ def _run_thinking_agent(service_info, user_info, session_id, session_name,
             {k: previous_thinking[k] for k in _keep if k in previous_thinking},
             ensure_ascii=False, indent=2)
 
-    # RAG query generators available to this agent. Only advertised when
-    # more than one is registered — with a single generator there is nothing
-    # for Thinking to choose between.
-    _rag_generators = _resolve_rag_query_generators(
-        support_agent, getattr(agent, "agent", None))
+    # RAG query generators Thinking may pick: the RANDOM ones (FIXED ones
+    # always run). Only advertised when there is a choice to make.
+    _, _rag_pool = _rag_query_generator_pools(support_agent, getattr(agent, "agent", None))
+    _rag_generators = [r for r, _ in _rag_pool]
     rag_gen_info = _build_rag_generator_info(_rag_generators) if len(_rag_generators) > 1 else ""
 
     add_info = {
@@ -687,7 +797,7 @@ def _run_thinking_agent(service_info, user_info, session_id, session_name,
         "BookInfo": book_info,
         "ToolInfo": tool_info,
         "RagGenInfo": rag_gen_info,
-        "RagGenMax": _rag_generator_max_calls(agent),
+        "RagGenMax": _rag_generator_max_calls(agent, support_agent),
         "PreviousThinking": _prev_snippet,
         "WebSearchPreview": web_search_preview or "",
         "WebSearchMax": web_search_max,
@@ -1369,11 +1479,12 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         _thinking_result = execution.get("_THINKING_RESULT", {})
         _rag_query_hint = _thinking_result.get("rag_query_hint", "")
         _rag_generators_picked = _thinking_result.get("rag_query_generators") or []
+        _gen_context_blocks = []   # generators with ADD_TO_CONTEXT; read after the knowledge context
         future_intent = executor.submit(
             _build_intent_queries, service_info, user_info, session_id, session_name,
             support_agent, _rag_input_text, [], situation_prompt_support, query_vec, cfg["RAG_query_gene"],
             _rag_query_hint, user_memory_context, cfg["memory_use"],
-            agent, _rag_generators_picked)
+            agent, _rag_generators_picked, _gen_context_blocks)
         # Kick off meta search in parallel. It reads the user's question only:
         # an injected web search or a previous step's output brings dates of
         # its own, and every one of them became a search period.
@@ -1424,6 +1535,11 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
         exec_info["_AGENT_SEARCH_STATE"] = {"calls": 0, "max": _ag_max}
     knowledge_context, knowledge_selected = agent.set_knowledge_context(
         user_query, query_vecs, exec_info, meta_searches, private_mode=cfg["private_mode"])
+    # Query generators whose entry says ADD_TO_CONTEXT join the knowledge as
+    # their own blocks (built with the queries, read here).
+    for _blk in _gen_context_blocks:
+        knowledge_context += _blk["context"]
+        knowledge_selected = list(knowledge_selected) + list(_blk["selected"])
     # Graph retrieval stashes seed provenance for the Detail Information
     # [Seed for Graph] panel and the Analytics Results Graph header.
     graph_seed_traces = exec_info.get("_GRAPH_SEED_TRACES") or {}
