@@ -1179,6 +1179,7 @@ KNOWLEDGE / BOOK の各 `DATA` 要素に `META_SEARCH.CONDITIONS[]` を書くと
 - **`@auto` サイドカー**: `save_rag_chunk_db` の末尾で対象 FIELD の distinct 値を集めて `<RAG_FOLDER_DB>/_meta_field_values/<DATA_NAME>.json` に保存。`UpdateRAG` すれば最新化される。UI から都度スキャンしないため runtime のオーバーヘッド無し
 - **`META_EXTRACT` 未登録の場合**: SUPPORT_AGENT に `META_EXTRACT` が無いエージェントは、従来どおり `EXTRACT_DATE` が呼ばれ DATE のみサポートされます（後方互換）
 - **抽出が読むのはユーザーの質問だけ**: Web検索の結果や前のステップの出力（プラクティスのチェーン2段目以降の入力など）は渡しません。そこに出てくる日付まで期間として抽出され、「昨日のこと」と聞いても何年分もの範囲になっていたためです。プラクティスのどのステップでも、ターンの最初の質問から抽出します。DATE は「質問が対象にしている期間」だけを、相対表現（昨日・先週・最近など）は現在日時から最小の範囲で返すよう、`prompt_templates` の `Meta Extract` に規則を書いています
+- **エージェント自身の経歴は、プロフィールと知識から期間にする**: 「大学の頃」「ポルトガルに行ったとき」のように、エージェント（ペルソナ）自身の出来事を日付でなく出来事で指した質問は、`META_EXTRACT` の `INHERIT` で渡した誕生日（`PERSONALITY.BIRTHDAY`）・キャラクター設定・KNOWLEDGE・BOOK からその時期を読み取って DATE にします（年齢や学年は誕生日から年に直す）。知識に出てくるだけの日付は期間にしません。BOOK（ライフログなど）は `INHERIT.BOOK` で渡したものを読みます。例: `{"AGENT_FILE": "agent_53MetaExtract.json", "INHERIT": {"PERSONALITY": ["CHARACTER", "BIRTHDAY"], "KNOWLEDGE": ["Identity", "Experience"], "BOOK": ["History"]}}`
 
 > ナレッジグラフのソースCSVも `user/common/csv/` に置けます。`mapping.json` の `FILE` は**グラフフォルダ基準の相対パス**として解決されるので、`"FILE": "../../../csv/Sample01_Relations.csv"` と書けば `user/common/csv/` を参照できます（サンプルはこの形）。グラフフォルダの中に `source/` を作って置く形でも構いません。
 
@@ -2669,6 +2670,8 @@ python3 DigiM_GraphBuilder.py user/common/rag/graph/Sample01_Relations --use-llm
 **サンプル**: `agent_10Sample.json`（エイト）は Graph と Vector を `KNOWLEDGE` に、Vector と PageIndex を `BOOK` に持つサンプルです。AgentSearch / FunctionSearch の書き方は上の設定例を参照してください。
 
 **Analytics Result - Knowledge Utility 連携**: PageIndex / AgentSearch / FunctionSearch も Vector と同じく、各チャンクごとに `similarity_Q`（質問との類似度）と `similarity_A`（回答との類似度）を内部で算出するため、Chat タブ下部の **「Analytics Results - Knowledge Utility」** ボタンに RAG 種別を問わず混在表示できます。これにより「ベクトル検索だけでなく、他エージェント参照や外部関数結果が回答にどれくらい寄与したか」を比較可能。`knowledge_utility = similarity_Q − similarity_A` の値が高いほど質問へのフィット度が高く回答に活かしきれていない＝今後の改善余地、と読みます。
+
+AgentSearch の RAG は、グラフの後の **「Context - <RAG名>」** エクスパンダで、そのターンに取得したテキストの全文（呼び出し先・Habit・追加指示・質問つき。ペルソナが答えたときは `【名前】` ごと）を読めます。回答のコンテキストに入ったのは `TEXT_LIMITS` までなので、それを超えていたときはその旨が出ます。RAG クエリジェネレータの出力を `ADD_TO_CONTEXT` で組み込んだ知識（`RAG_NAME`）にも、同じエクスパンダでジェネレータの出力全文が出ます。
 
 #### ORG / Persona（複数ペルソナ並列実行）
 

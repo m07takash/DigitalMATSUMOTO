@@ -556,6 +556,24 @@ def temporal_analysis(df, period="month", top_n_keywords=10, text_col="value_tex
     return category_pivot, keyword_df, summary_text
 
 # Knowledge reference and utilization analysis
+def _sample_variance(x):
+    # One reference (an AgentSearch speaker, a query generator's block) has no
+    # spread, and the NaN np.var gives for it cannot be stored in the
+    # PostgreSQL history (JSONB rejects NaN).
+    return float(np.var(x, ddof=1)) if len(x) > 1 else None
+
+
+def _json_safe(obj):
+    """NaN / inf -> None, so the result can be saved in the turn's history."""
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, float) and not np.isfinite(obj):
+        return None
+    return obj
+
+
 def analytics_knowledge(agent_file, ref_timestamp, title, reference, analytics_file_path,
                          ak_mode="Default", dim_mode={"method":"PCA", "params":{}},
                          persona=None, exec_info=None, query_points=None):
@@ -596,7 +614,7 @@ def analytics_knowledge(agent_file, ref_timestamp, title, reference, analytics_f
         ('mean', 'mean'),
         ('median', 'median'),
         ('max', 'max'),
-        ('variance', lambda x: np.var(x, ddof=1))
+        ('variance', _sample_variance)
     ]).reset_index()
 
     # Compute similarity_A statistics
@@ -605,7 +623,7 @@ def analytics_knowledge(agent_file, ref_timestamp, title, reference, analytics_f
         ('mean', 'mean'),
         ('median', 'median'),
         ('max', 'max'),
-        ('variance', lambda x: np.var(x, ddof=1))
+        ('variance', _sample_variance)
     ]).reset_index()
 
     # Compute knowledge-utility statistics
@@ -614,7 +632,7 @@ def analytics_knowledge(agent_file, ref_timestamp, title, reference, analytics_f
         ('mean', 'mean'),
         ('median', 'median'),
         ('max', 'max'),
-        ('variance', lambda x: np.var(x, ddof=1))
+        ('variance', _sample_variance)
     ]).reset_index()
 
     # Compute per-RAG knowledge-utility (Q min - A min)
@@ -806,7 +824,7 @@ def analytics_knowledge(agent_file, ref_timestamp, title, reference, analytics_f
             }
     }
 
-    return result
+    return _json_safe(result)
 
 
 # ===== Knowledge Explorer reconstruction helpers =====

@@ -878,7 +878,8 @@
             "AGENT_FILE": "agent_53MetaExtract.json",
             "INHERIT": {
                 "PERSONALITY": [
-                    "CHARACTER"
+                    "CHARACTER",
+                    "BIRTHDAY"
                 ],
                 "KNOWLEDGE": [
                     "Relations",
@@ -898,7 +899,12 @@
                             "Impressions",
                             "Tweets"
                         ]
-                    }
+                    },
+                    "ADD_TO_CONTEXT": true,
+                    "RAG_NAME": "Interest",
+                    "HEADER_TEMPLATE": "以下はユーザーからの質問に伴って連想されたあなたの関心です。\n",
+                    "CHUNK_TEMPLATE": "{response}\n\n",
+                    "TEXT_LIMITS": 1000
                 }
             ],
             "RANDOM": {

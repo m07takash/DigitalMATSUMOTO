@@ -7,7 +7,22 @@
     "PERSONALITY": {},
     "ENGINE": {
         "LLM": {
-            "DEFAULT": "GPT-6-Luna",
+            "DEFAULT": "GPT-6.1-Terra",
+            "GPT-6.1-Terra": {
+                "NAME": "GPT-6.1-Terra",
+                "FUNC_NAME": "generate_response_T_gpt",
+                "MODEL": "gpt-6.1-terra",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
             "GPT-6-Luna": {
                 "NAME": "GPT-6-Luna",
                 "FUNC_NAME": "generate_response_T_gpt",

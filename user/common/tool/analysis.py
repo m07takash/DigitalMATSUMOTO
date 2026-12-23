@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 import DigiM_Agent as dma
+import DigiM_Context as dmc
 import DigiM_Execute as dme
 import DigiM_Session as dms
 import DigiM_Util as dmu
@@ -197,6 +198,17 @@ def meta_extract(service_info, user_info, session_id, session_name, agent_file,
 
     user_query = input
     knowledge_context, _ = agent.set_knowledge_context(user_query, query_vecs)
+    # BOOK entries only come through INHERIT (e.g. the parent's life log): a
+    # question that names the agent's own past by an event, not a date, is
+    # dated from them.
+    if agent.book:
+        try:
+            book_context, _ = dmc.create_rag_context(user_query, query_vecs=query_vecs, rags=agent.book,
+                                                     define_code=agent.define_code)
+            knowledge_context += book_context
+        except Exception as e:
+            import logging as _lg
+            _lg.getLogger(__name__).warning("meta_extract: BOOK context failed (%s)", e)
     prompt = f"{knowledge_context}{prompt_template}{user_query}{situation_prompt}"
 
     response = ""

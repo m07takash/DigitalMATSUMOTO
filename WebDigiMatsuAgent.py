@@ -1130,6 +1130,75 @@ def _render_token_usage_tab(v2: dict):
         )
 
 
+def _ku_context_md(text):
+    return str(text or "").replace("$", "\\$").replace("\n", "  \n")
+
+
+def _render_query_generator_context(v2: dict, rag_name: str, raw_turn=None):
+    """Knowledge Utility: a RAG query generator's output that ADD_TO_CONTEXT
+    put into the answer's context as `rag_name`, in full."""
+    def _gens(entry):
+        qg = (((entry or {}).get("prompt") or {}).get("RAG_query_genetor") or {})
+        return [g for g in (qg.get("generators") or [])
+                if isinstance(g, dict) and g.get("context_rag_name") == rag_name]
+    gens = _gens(v2)
+    if not gens and raw_turn:
+        gens = _gens(raw_turn.get(str(v2.get("_src_sub_seq", ""))))
+    if not gens:
+        return
+    try:
+        _agent = dmu.read_json_file((v2.get("setting") or {}).get("agent_file", ""), agent_folder_path) or {}
+        _fixed, _random = dme._rag_query_generator_pools(_agent.get("SUPPORT_AGENT") or {})
+        _cfg = {str(r): c for r, c in _fixed + _random}
+    except Exception:
+        _cfg = {}
+    with st.expander(f"Context - {rag_name}"):
+        for i, g in enumerate(gens):
+            if i:
+                st.divider()
+            st.caption(" / ".join(x for x in (
+                f"Generator: {g.get('agent_file', '')}" + (" (fixed)" if g.get("role") == "fixed" else ""),
+                f"Model: {g['model']}" if g.get("model") else "") if x))
+            st.markdown(_ku_context_md(g.get("llm_response", "")))
+            c = _cfg.get(str(g.get("agent_file", ""))) or {}
+            limit = c.get("TEXT_LIMITS", 2000)
+            if isinstance(limit, int) and len(c.get("HEADER_TEMPLATE", "")) + len(str(g.get("llm_response", ""))) > limit:
+                st.caption(f"The answer's context held only the first {limit} characters of this (TEXT_LIMITS).")
+
+
+def _render_agent_search_context(v2: dict, rag_name: str, rag_def, raw_turn=None):
+    """Knowledge Utility: what an AgentSearch RAG brought back this turn, in
+    full. The answer's context held only TEXT_LIMITS characters of it."""
+    def _logs(entry):
+        return [g for g in (((entry or {}).get("prompt") or {}).get("agent_search") or [])
+                if isinstance(g, dict) and g.get("rag_name") == rag_name]
+    logs = _logs(v2)
+    if not logs and raw_turn:
+        # A folded (SUMMARY) entry points at the entry that ran the chain.
+        logs = _logs(raw_turn.get(str(v2.get("_src_sub_seq", ""))))
+    if not logs:
+        return
+    _md = _ku_context_md
+    with st.expander(f"Context - {rag_name}"):
+        for i, g in enumerate(logs):
+            if i:
+                st.divider()
+            st.caption(" / ".join(x for x in (
+                f"Agent: {g.get('agent_name', '')} ({g.get('agent_file', '')})",
+                f"Habit: {g['habit']}" if g.get("habit") else "",
+                f"Time: {g['timestamp']}" if g.get("timestamp") else "") if x))
+            # The query can carry a BEFORE SKILL's block (web search); that is
+            # shown in Detail Information, not here.
+            st.markdown("**Query:** " + _md(dmt.strip_skill_wraps(g.get("query", "")).strip()))
+            if g.get("instruction"):
+                st.markdown("**Instruction:** " + _md(g["instruction"]))
+            st.markdown(_md(g.get("response", "")))
+        limit = (rag_def or {}).get("TEXT_LIMITS", 6000)
+        total = len((rag_def or {}).get("HEADER_TEMPLATE", "")) + sum(len(str(g.get("response", ""))) for g in logs)
+        if isinstance(limit, int) and total > limit:
+            st.caption(f"The answer's context held only the first {limit} characters of this (TEXT_LIMITS).")
+
+
 def _build_query_points(v2: dict, session, seq_key, sub_seq_key) -> list:
     """Query vectors + short labels for the Analytics scatter's query markers.
 
@@ -12910,6 +12979,12 @@ f"nodes {_missed_n_main} / edges {_missed_e_main}."
                                                         if files.get("similarity_plot_file"):
                                                             _show_image(st, st.session_state.session.session_analytics_folder_path + files["similarity_plot_file"])
                                                             download_data.append({"role": "analytics", "image": st.session_state.session.session_analytics_folder_path + files["similarity_plot_file"]})
+                                                        _ctx_turn = st.session_state.session.chat_history_dict.get(str(k))
+                                                        if _rag_def_here and _rag_def_here.get("RETRIEVER") == "AgentSearch":
+                                                            _render_agent_search_context(v2, rag_category, _rag_def_here, _ctx_turn)
+                                                        elif not _rag_def_here:
+                                                            # Not in KNOWLEDGE/BOOK: a query generator's block (ADD_TO_CONTEXT)
+                                                            _render_query_generator_context(v2, rag_category, _ctx_turn)
                                                         _ak_lines = []
                                                         for ak_dict in analytics_dict["knowledge_utility"]["similarity_rank"][rag_category]:
                                                             st.markdown(ak_line(ak_dict))
