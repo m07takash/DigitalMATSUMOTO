@@ -186,12 +186,13 @@ RAG（ChromaDB）を組み合わせて動的に生成します。
 | `DigiM_Session.py` | セッション・チャット履歴管理（保存バックエンドを `DigiM_SessionStore` に委譲） |
 | `DigiM_SessionStore.py` | チャット履歴の保存バックエンド抽象化（`JSON` / `PostgreSQL` / `CosmosDB` を `setting.yaml` の `SESSION_STORE_METHOD` で切替） |
 | `DigiM_HistoryArchive.py` | 会話履歴の退避・削除・復元と、分析ミラーの退避テーブルへの複製（JSON / PostgreSQL / CosmosDB。WebUI・CLI・スケジューラ・API から共通に呼ぶ） |
-| `DigiM_MstStore.py` | マスタデータ（`user/common/mst/` の7ファイル）の保存バックエンド抽象化（`JSON` / `PostgreSQL` を `setting.yaml` の `MST_STORE_METHOD` で一括切替） |
+| `DigiM_MstStore.py` | マスタデータ（`user/common/mst/` の10ファイル）の保存バックエンド抽象化（`JSON` / `PostgreSQL` を `setting.yaml` の `MST_STORE_METHOD` で一括切替） |
 | `DigiM_Context.py` | コンテキスト生成・RAG処理 |
 | `DigiM_FoundationModel.py` | LLM抽象化（マルチLLM対応） |
 | `DigiM_Agent.py` | エージェント設定管理（テンプレート + persona上書き対応） |
 | `DigiM_AgentPersona.py` | エージェントペルソナのマスタ（Excel/RDB） |
 | `DigiM_Auth.py` | ログインユーザーマスタ（JSON / RDB バックエンド切替） |
+| `DigiM_Roles.py` | ロールマスター（グループごとの `Allowed` / `Defaults` / `Agent`）をユーザーに重ねる・検査する |
 | `DigiM_Tool.py` | ツール群（分析・履歴操作・ペルソナ統合等） |
 | `DigiM_Util.py` | 共通関数 |
 | `DigiM_Notion.py` | Notion API連携 |
@@ -378,6 +379,7 @@ cp startup.sh_sample   startup.sh     # 起動スクリプト（実行権限付�
 | `TIMEZONE` | `Asia/Tokyo` | タイムゾーン |
 | `LOGIN_ENABLE_FLG` | `N` | ログイン認証の有効化（`Y` で有効） |
 | `LOGIN_AUTH_METHOD` | `JSON` | ログイン認証方法（旧方式）。`JSON`: `USER_MST_FILE`を使用 / `RDB`: PostgreSQLの`digim_users`テーブルを使用（初回アクセス時に自動作成）。`setting.yaml` の `MST_STORE_METHOD=PostgreSQL` が設定されていればそちらが優先され、この値は無視される |
+| `DEFAULT_GROUP` | `User` | 全員の土台にするロール（[ロールマスター](#ロールマスター)）のグループ名。ロールの無いグループの人もこのロールになる |
 | `HISTORY_ARCHIVE_API_TOKEN` | （未設定） | API の `/admin/history/*`（履歴の退避・削除・復元）を有効にするトークン。未設定ならそれらは 403。WebUI / CLI / スケジューラには関係しない |
 | `COOKIE_SECRET` | （未設定） | ログイン状態を保つ Cookie の署名鍵。**必ず自分の長いランダム値を設定してください** — 未設定だとソースコードに書かれた共通の値で署名され、それを知っていれば誰でも任意のユーザーの Cookie を作れます。変えると全員がログアウトします |
 | `AGENT_PERSONA_SOURCE` | `EXCEL` | エージェントペルソナのソース。`EXCEL`: `user/common/agent/persona_data/`配下のxlsx / `RDB`: `digim_agent_personas`テーブル / `NOTION`: エージェントの `PERSONA_NOTION_DBS` で指定した Notion DB / `BOTH`: Excel と RDB をマージ。`NOTION,EXCEL` のようにカンマ区切りで並べると、その順にマージ（同じ persona_id は先の方を使う） |
@@ -644,6 +646,7 @@ pip / Git / apt が使えない閉域ネットワーク下の Azure 環境へ構
 | サンプルファイル | 運用ファイル | 用途 |
 |----------------|------------|------|
 | `sample_users.json` | `users.json` | ユーザーマスター |
+| `sample_roles.json` | `roles.json` | ロールマスター（グループごとのメニュー・初期値・最初のエージェント） |
 | `sample_rags.json` | `rags.json` | RAGマスター |
 | `sample_prompt_templates.json` | `prompt_templates.json` | プロンプトテンプレート |
 | `sample_category_map.json` | `category_map.json` | カテゴリ定義 |
@@ -666,7 +669,7 @@ PROMPT_TEMPLATE_MST_FILE=prompt_templates.json
 
 #### WebUI での編集（Master Maintenance）
 
-`Allowed["Master Maintenance"]` が `true` のユーザーには、画面上部の切り替えに **Master Maintenance** が出ます（既定 `false`）。9つのマスタを、`MST_STORE_METHOD` に応じて JSON ファイルか `digim_mst` の行のどちらでも同じ画面で編集できます（users は `LOGIN_AUTH_METHOD=RDB` の `digim_users` にも対応）。
+`Allowed["Master Maintenance"]` が `true` のユーザーには、画面上部の切り替えに **Master Maintenance** が出ます（既定 `false`）。10のマスタを、`MST_STORE_METHOD` に応じて JSON ファイルか `digim_mst` の行のどちらでも同じ画面で編集できます（users は `LOGIN_AUTH_METHOD=RDB` の `digim_users` にも対応）。
 
 - **Entry** で1件ずつ（プロンプトテンプレートは `PROMPT_TEMPLATE` / `SPEAKING_STYLE` の下の1件ずつ、テンプレートの本文はテキストのまま）、**Whole document** でマスタ全体を JSON で編集します。新しいエントリの追加と削除もできます。
 - 保存の前に形を検査します（例: テンプレートを `PROMPT_TEMPLATE` の外に置く、`job_id` の重複、`services` の `PUSH` にトークンを直接書く、はエラー）。
@@ -699,7 +702,7 @@ PROMPT_TEMPLATE_MST_FILE=prompt_templates.json
 
 #### マスタデータの保存バックエンド
 
-`user/common/mst/` 配下の9マスタ（`users` / `rags` / `prompt_templates` / `notion_db` / `category_map` / `scheduled_jobs` / `session_summary_presets` / `services` / `messages`）は、`setting.yaml` の **`MST_STORE_METHOD`** で**まとめて**保存先を切り替えられます。既定は **JSON**（従来通りファイル）。
+`user/common/mst/` 配下の10マスタ（`users` / `roles` / `rags` / `prompt_templates` / `notion_db` / `category_map` / `scheduled_jobs` / `session_summary_presets` / `services` / `messages`）は、`setting.yaml` の **`MST_STORE_METHOD`** で**まとめて**保存先を切り替えられます。既定は **JSON**（従来通りファイル）。
 
 | モード | 保存先 | 特徴 |
 |---|---|---|
@@ -1068,6 +1071,38 @@ CosmosDB モードで起動しつつパッケージが未インストールの�
 - 個別のグループ名を設定すると、エージェント側で同じ `GROUP` が設定されたエージェントのみ選択可能になります（**OR一致**: 自分のグループのいずれかと一致するエージェントが対象）
 - ログイン認証を有効にするには `system.env` で `LOGIN_ENABLE_FLG=Y` を設定してください
 - ユーザーマスタを PostgreSQL に置くには `setting.yaml` の `MST_STORE_METHOD: "PostgreSQL"`（他のマスタと一緒に `digim_mst` へ。[マスタデータの保存バックエンド](#マスタデータの保存バックエンド) 参照）。旧方式の `LOGIN_AUTH_METHOD=RDB`（`digim_users` テーブル、カラム: `user_id`/`name`/`pw`/`group_cd[JSONB]`/`agent`/`allowed[JSONB]`/`defaults[JSONB]`）は `MST_STORE_METHOD` が `JSON` のときだけ効きます
+
+#### ロールマスター
+
+WebUI のメニュー（`Allowed`）・ログイン時の初期値（`Defaults`）・最初に開くエージェント（`Agent`）を、**グループごとにロールマスター（`roles` マスタ）で決められます**。ユーザーマスターには、グループの決まりと違う人の、違う項目だけを書けば済みます。
+
+```json
+{
+    "Admin":   {"Name": "管理者"},
+    "User":    {"Name": "一般利用者",
+                "Allowed": {"RAG Management": false, "Knowledge Explorer": false},
+                "Defaults": {"Streaming Mode": true}},
+    "Analyst": {"Name": "分析担当",
+                "Allowed": {"Performance Explorer": true, "Evaluation": true},
+                "Agent": "agent_10Sample.json"}
+}
+```
+
+- キーはグループ名です（ユーザーの `Group`、エージェントの `GROUP` と同じ名前）。中身は `Name`（表示名）/ `Allowed` / `Defaults` / `Agent` です。
+- 保存先はほかのマスタと同じです（`MST_STORE_METHOD` が JSON なら `user/common/mst/roles.json`、PostgreSQL なら `digim_mst` の `roles` 行）。Master Maintenance の **Roles** で編集・検査でき、変更は各ユーザーの次のログインから効きます。
+
+**決まり方**（項目ごとに、上から順に最初に値があるものを使います）
+
+1. **ユーザー本人** — ユーザーマスターの `Allowed` / `Defaults` / `Agent`。`Agent` が `""`・`"DEFAULT"` なら値なしとします
+2. **そのユーザーのグループのロール**（`Group` の順） — メニューは、どれか1つのロールが `true` なら使えます。`Admin` グループは、`Admin` ロールで `false` にしたもの以外の全メニューを `true` とします。`Defaults`・`Agent` は、先に書いたグループのロールの値を使います
+3. **`DEFAULT_GROUP` のロール**（`system.env`、既定 `User`） — 全員の土台で、上で決まらなかった項目を埋めます。そのため、ロールには足したい・外したいメニューだけ書けば済み、ロールの無いグループの人は一般利用者と同じになります
+4. **各メニューの既定値**（上の「Allowedの設定項目」の既定）
+
+- ロールマスターが空（`{}`）なら、ロールは使われず、ユーザーマスターだけで決まります。
+- 同梱の `sample_roles.json` の `User` ロールは、各メニューの既定値と同じ値にしてあります。運用ファイル（`roles.json`）が無いとこれを読みますが、誰のメニューも変わりません。一般利用者のメニューを絞りたいときは、`User` ロールのメニューを `false` にします。
+- `User Memory Layers` は利用者が選んでユーザーマスターに保存される設定なので、ロールには書きません（書くと Master Maintenance が警告します）。
+- `Agent` に書くエージェントは、そのグループが選べるもの（エージェントの `GROUP`）にします。選べないときは、今までどおり一覧の先頭のエージェントになります。
+- マスタを PostgreSQL に置いている場合、`digim_mst` に `roles` の行ができるまでロールは使われません（今までと同じ動き）。Master Maintenance の Roles で保存すると行ができます。
 
 #### プロンプトテンプレート
 
@@ -2113,12 +2148,14 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
         }
     },
     "RAG_QUERY_GENERATOR": {
-        "MAX_CALLS": 1,
         "FIXED": [
             {"AGENT_FILE": "agent_5AQGenUserIntent.json",
              "INHERIT": {"PERSONALITY": ["CHARACTER"], "KNOWLEDGE": ["Identity"]}}
         ],
-        "RANDOM": ["agent_5BQGenGeneralKeywords.json", "agent_5CQGenAgentInterest.json"]
+        "RANDOM": {
+            "MAX_CALLS": 1,
+            "AGENTS": ["agent_5BQGenGeneralKeywords.json", "agent_5CQGenAgentInterest.json"]
+        }
     },
     "DIALOG_DIGEST": "agent_60DialogDigest.json"
 }
@@ -2132,6 +2169,8 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
 | `INHERIT.BOOK` | `RAG_NAME` の配列 / `true` | 同上（BOOK） |
 
 **KNOWLEDGE / BOOK は「追加」であって上書きではありません。** サポートエージェント自身が宣言しているエントリはそのまま残り、`RAG_NAME` が重複するものはスキップされます。PERSONALITY だけは指定フィールドを上書きします（ペルソナ実行時はペルソナが優先）。
+
+**KNOWLEDGE / BOOK を引き継ぐときは、メインの `DEFINE_CODE` も一緒に引き継ぎます。** 引き継いだエントリの `FILTER`（`DEFINE_CODE`）や Graph の `SELF_FROM_DEFINE_CODE` が、メイン（ペルソナ実行ならそのペルソナ）と同じ人を指すためです。引き継がないと、サポートエージェント自身の `DEFINE_CODE` で絞ることになり、ペルソナごとの知識が全員分の検索になったり（Vector）、誰の行も選ばれなかったり（Graph の `SCOPE_TO_SELF`）します。たとえば The Round のメンバーが動くときは、引き継いだ `Value` がそのメンバーのグラフに絞られます。
 
 **何のためか**: 従来は「メインの人格・知識を使わせたい」ために、汎用サポートエージェントを丸ごとコピーした派生（`7X` / `8X` 帯）を手で維持していました。`INHERIT` を使えば **汎用エージェントを直接指定したまま、必要な人格フィールドと知識だけを借りられる**ので、派生ファイルを増やさずに済みます。
 
@@ -2148,27 +2187,29 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
 ```json
 "SUPPORT_AGENT": {
     "RAG_QUERY_GENERATOR": {
-        "MAX_CALLS": 2,
         "FIXED": [
             "agent_5AQGenUserIntent.json"
         ],
-        "RANDOM": [
-            "agent_5BQGenGeneralKeywords.json",
-            {"AGENT_FILE": "agent_5CQGenAgentInterest.json",
-             "INHERIT": {"PERSONALITY": ["CHARACTER"]}},
-            {"AGENT_FILE": "agent_5DQGenExample.json", "ACTIVE": false}
-        ]
+        "RANDOM": {
+            "MAX_CALLS": 2,
+            "AGENTS": [
+                "agent_5BQGenGeneralKeywords.json",
+                {"AGENT_FILE": "agent_5CQGenAgentInterest.json",
+                 "INHERIT": {"PERSONALITY": ["CHARACTER"]}},
+                {"AGENT_FILE": "agent_5DQGenExample.json", "ACTIVE": false}
+            ]
+        }
     }
 }
 ```
 
 | キー | 意味 |
 |---|---|
-| `MAX_CALLS` | `RANDOM` から 1 ターンに呼ぶ数（**既定 `2`**、`0` で固定だけ）。**`FIXED` はこの数に含めず、毎ターン必ず呼ぶ**（上の例では固定 1 本＋ランダム 2 本＝3 本） |
-| `FIXED` | 毎ターン必ず呼ぶジェネレータ |
-| `RANDOM` | `MAX_CALLS` の数まで選んで呼ぶジェネレータ（選び方は下記） |
+| `FIXED` | 毎ターン必ず呼ぶジェネレータ。**`MAX_CALLS` の数には含めない** |
+| `RANDOM.MAX_CALLS` | `RANDOM.AGENTS` から 1 ターンに呼ぶ数（**既定 `2`**、`0` で固定だけ）。上の例では固定 1 本＋ランダム 2 本＝3 本 |
+| `RANDOM.AGENTS` | `MAX_CALLS` の数まで選んで呼ぶジェネレータ（選び方は下記） |
 
-`FIXED` / `RANDOM` の各エントリは、ファイル名の文字列か、次のキーを持つ dict です。
+`FIXED` / `RANDOM.AGENTS` の各エントリは、ファイル名の文字列か、次のキーを持つ dict です。
 
 | キー | 意味 |
 |---|---|
@@ -2182,7 +2223,7 @@ PHASE は「何に効くか」で決まっており（BEFORE＝リクエスト�
 | `LOG_TEMPLATE` | Detail Information の [RAG context] に出す1行。省略時は AgentSearch と同じ |
 | `TEXT_LIMITS` | 組み込むブロック（ヘッダーを含む）の文字数の上限。超えた分は切り捨てる。省略時は `2000` |
 
-従来の書き方（単一文字列・配列・dict 1つ）もそのまま動き、全部 `RANDOM` として扱います。このときの呼び出し数はトップレベルの `RAG_QUERY_GENERATOR_MAX_CALLS`（既定 `2`）です。セクション形式では `MAX_CALLS` を使い、トップレベルの値は無視します（Agent Maintenance が警告します）。
+従来の書き方（単一文字列・配列・dict 1つ）もそのまま動き、全部 `RANDOM` として扱います。このときの呼び出し数はトップレベルの `RAG_QUERY_GENERATOR_MAX_CALLS`（既定 `2`）です。セクション形式では `RANDOM.MAX_CALLS` を使い、トップレベルの値は無視します（Agent Maintenance が警告します）。`RANDOM` を配列にして、`MAX_CALLS` をセクションの直下に書いた形も読めます（意味は同じ）。
 
 **選定ロジック**（`RANDOM` の選び方。優先順）:
 1. **Thinking Mode** — Thinking Targets に `RAG Query` を含めると、Thinking Agent が `RANDOM` の各ジェネレータの `PURPOSE` を読んで**質問に合う組合せ**を `rag_query_generators` として返す（`MAX_CALLS` まで）。「似た切り口ばかり選ばず補完的な視点を選べ」とプロンプトで指示済み。`FIXED` は選ぶまでもなく呼ぶので、Thinking には見せない

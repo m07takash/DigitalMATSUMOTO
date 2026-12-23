@@ -230,9 +230,17 @@ def delete_section(text: str, key: str) -> str:
 # ---------------------------------------------------------- validation --
 def _support_files(v):
     if isinstance(v, dict) and "AGENT_FILE" not in v and ("FIXED" in v or "RANDOM" in v):
-        v = _as_entry_list(v.get("FIXED")) + _as_entry_list(v.get("RANDOM"))
+        v = _as_entry_list(v.get("FIXED")) + _as_entry_list(_rqg_random_agents(v.get("RANDOM")))
     for e in v if isinstance(v, list) else [v]:
         yield dma.support_agent_file(e) if isinstance(e, (str, dict)) else None
+
+
+def _rqg_random_group(v):
+    return isinstance(v, dict) and "AGENT_FILE" not in v
+
+
+def _rqg_random_agents(v):
+    return v.get("AGENTS") if _rqg_random_group(v) else v
 
 
 def _as_entry_list(v):
@@ -240,6 +248,7 @@ def _as_entry_list(v):
 
 
 _RQG_SECTION_KEYS = {"MAX_CALLS", "FIXED", "RANDOM"}
+_RQG_RANDOM_KEYS = {"MAX_CALLS", "AGENTS"}
 _RQG_ENTRY_KEYS = {"AGENT_FILE", "INHERIT", "ACTIVE", "ADD_TO_CONTEXT", "RAG_NAME",
                    "HEADER_TEMPLATE", "CHUNK_TEMPLATE", "LOG_TEMPLATE", "TEXT_LIMITS"}
 _RQG_FIELDS = {"rag_name": "", "agent_name": "", "agent_file": "", "query": "", "response": "", "response_tokens": 0}
@@ -252,14 +261,23 @@ def _check_rag_query_generator(data, errors, warns):
     w = "SUPPORT_AGENT.RAG_QUERY_GENERATOR"
     if isinstance(raw, dict) and "AGENT_FILE" not in raw:
         for k in sorted(set(raw) - _RQG_SECTION_KEYS):
-            warns.append(f"{w}.{k}: not a known key (MAX_CALLS / FIXED / RANDOM)")
-        if "MAX_CALLS" in raw and not (isinstance(raw["MAX_CALLS"], int) and not isinstance(raw["MAX_CALLS"], bool)
-                                       and raw["MAX_CALLS"] >= 0):
-            errors.append(f"{w}.MAX_CALLS: must be an integer of 0 or more")
+            warns.append(f"{w}.{k}: not a known key (FIXED / RANDOM)")
+        rnd = raw.get("RANDOM")
+        if _rqg_random_group(rnd):
+            for k in sorted(set(rnd) - _RQG_RANDOM_KEYS):
+                warns.append(f"{w}.RANDOM.{k}: not a known key (MAX_CALLS / AGENTS)")
+            if "MAX_CALLS" in rnd and "MAX_CALLS" in raw:
+                warns.append(f"{w}.MAX_CALLS: ignored, {w}.RANDOM.MAX_CALLS is used")
+        # Where MAX_CALLS is read from: RANDOM, else the section (older layout).
+        max_at, max_val = ((f"{w}.RANDOM.MAX_CALLS", rnd["MAX_CALLS"]) if _rqg_random_group(rnd) and "MAX_CALLS" in rnd
+                           else (f"{w}.MAX_CALLS", raw["MAX_CALLS"]) if "MAX_CALLS" in raw else (None, None))
+        if max_at and not (isinstance(max_val, int) and not isinstance(max_val, bool) and max_val >= 0):
+            errors.append(f"{max_at}: must be an integer of 0 or more")
         if "RAG_QUERY_GENERATOR_MAX_CALLS" in data:
-            warns.append(f"RAG_QUERY_GENERATOR_MAX_CALLS: ignored, {w}.MAX_CALLS is used")
-        groups = {"FIXED": _as_entry_list(raw.get("FIXED")), "RANDOM": _as_entry_list(raw.get("RANDOM"))}
-        if not (groups["FIXED"] or groups["RANDOM"]):
+            warns.append(f"RAG_QUERY_GENERATOR_MAX_CALLS: ignored in the section form (MAX_CALLS goes under {w}.RANDOM)")
+        groups = {"FIXED": _as_entry_list(raw.get("FIXED")),
+                  ("RANDOM.AGENTS" if _rqg_random_group(rnd) else "RANDOM"): _as_entry_list(_rqg_random_agents(rnd))}
+        if not any(groups.values()):
             warns.append(f"{w}: neither FIXED nor RANDOM lists a generator")
     else:
         groups = {"": _as_entry_list(raw)}
@@ -296,7 +314,7 @@ def _check_rag_query_generator(data, errors, warns):
                 warns.append(f"{at}: {', '.join(ctx_keys)} not used while ADD_TO_CONTEXT is not true")
     for f, where in seen.items():
         if len(where) > 1:
-            warns.append(f"{w}: {f!r} is listed more than once" + (" (FIXED and RANDOM)" if set(where) == {"FIXED", "RANDOM"} else ""))
+            warns.append(f"{w}: {f!r} is listed more than once" + (" (FIXED and RANDOM)" if "FIXED" in where and any(x.startswith("RANDOM") for x in where) else ""))
 
 
 def _check_engine(data, errors, warns):

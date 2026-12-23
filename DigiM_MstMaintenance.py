@@ -26,6 +26,9 @@ BACKUP_KEEP = 30
 MASTER_INFO = {
     "users": ("Users", "Login users, groups, permissions (Allowed) and per-user defaults.",
               "Takes effect at the user's next login."),
+    "roles": ("Roles", "Menu permissions (Allowed), defaults and first agent shared by each group; "
+              "a user's own entry in Users overrides them.",
+              "Takes effect at each user's next login."),
     "rags": ("RAG", "RAG data sources and how each is chunked and vectorized.",
              "Run Update RAG to rebuild the data."),
     "prompt_templates": ("Prompt templates", "PROMPT_TEMPLATE and SPEAKING_STYLE texts used by agents and practices.",
@@ -190,6 +193,10 @@ def validate(name: str, data) -> Tuple[List[str], List[str]]:
                         warns.append(f"{uid}.Allowed.{k}: should be true or false")
             if not isinstance(u.get("Group", []), (list, str)):
                 errors.append(f"{uid}.Group: must be a list or a string")
+    elif name == "roles":
+        import DigiM_Roles as dmroles
+        _agent_dir = dmu.read_yaml_file("setting.yaml").get("AGENT_FOLDER", "user/common/agent/")
+        errors, warns = dmroles.validate(data, lambda f: os.path.exists(os.path.join(_agent_dir, f)))
     elif name == "prompt_templates":
         # Readers look up PROMPT_TEMPLATE.<name>; a template put at the top
         # level is silently never found.

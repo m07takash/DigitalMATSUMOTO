@@ -15,6 +15,7 @@ import os
 from dotenv import load_dotenv
 
 import DigiM_Auth as dma_auth
+import DigiM_Roles as dmroles
 import DigiM_UserMemory as dmum
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ def get_system_default_layers() -> list:
 
 def is_user_memory_allowed(user_id: str) -> bool:
     """Whether the user is allowed to edit User Memory (Allowed.User Memory=True)."""
-    return bool(dma_auth.effective_allowed(_get_user_record(user_id)).get(ALLOWED_PERMISSION_KEY))
+    return bool(dma_auth.effective_allowed(dmroles.apply(_get_user_record(user_id))).get(ALLOWED_PERMISSION_KEY))
 
 
 def load_user_setting(user_id: str) -> dict:

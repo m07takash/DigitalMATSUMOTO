@@ -1159,39 +1159,36 @@
             }
         },
         "RAG_QUERY_GENERATOR": {
-            "MAX_CALLS": 2,
-            "FIXED": [],
-            "RANDOM": [
-                {
-                    "AGENT_FILE": "agent_5AQGenUserIntent.json",
-                    "INHERIT": {
-                        "PERSONALITY": [
-                            "CHARACTER",
-                            "LANGUAGE"
-                        ],
-                        "KNOWLEDGE": [
-                            "Relations",
-                            "Experience"
-                        ]
-                    }
-                },
-                "agent_5BQGenGeneralKeywords.json",
+            "FIXED": [
                 {
                     "AGENT_FILE": "agent_5CQGenAgentInterest.json",
                     "INHERIT": {
                         "PERSONALITY": [
-                            "CHARACTER",
-                            "LANGUAGE",
-                            "BIG5"
+                            "CHARACTER"
                         ],
                         "KNOWLEDGE": [
-                            "Relations",
                             "Impressions",
-                            "Tweets"
+                            "Tweets",
+                            "Writers_Impressions",
+                            "Writers_Posts"
                         ]
                     }
                 }
-            ]
+            ],
+            "RANDOM": {
+                "MAX_CALLS": 1,
+                "AGENTS": [
+                    {
+                        "AGENT_FILE": "agent_5AQGenUserIntent.json",
+                        "INHERIT": {
+                            "KNOWLEDGE": [
+                                "Experience"
+                            ]
+                        }
+                    },
+                    "agent_5BQGenGeneralKeywords.json"
+                ]
+            }
         },
         "SESSION_NAME": "agent_61SessionName.json",
         "THINKING": {

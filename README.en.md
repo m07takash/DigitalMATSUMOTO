@@ -184,12 +184,13 @@ and RAG (ChromaDB).
 | `DigiM_Session.py` | Session / chat history management |
 | `DigiM_SessionStore.py` | Chat-history storage backend (`JSON` / `PostgreSQL` / `CosmosDB`, chosen by `SESSION_STORE_METHOD` in `setting.yaml`) |
 | `DigiM_HistoryArchive.py` | Chat-history backup / purge / restore, and the copy of the analytics mirror to its backup tables (JSON / PostgreSQL / CosmosDB; one implementation behind the WebUI, CLI, scheduler and API) |
-| `DigiM_MstStore.py` | Master-data storage backend for the seven files under `user/common/mst/` (`JSON` / `PostgreSQL`, one switch: `MST_STORE_METHOD` in `setting.yaml`) |
+| `DigiM_MstStore.py` | Master-data storage backend for the ten files under `user/common/mst/` (`JSON` / `PostgreSQL`, one switch: `MST_STORE_METHOD` in `setting.yaml`) |
 | `DigiM_Context.py` | Context generation / RAG processing |
 | `DigiM_FoundationModel.py` | LLM abstraction (multi-LLM support) |
 | `DigiM_Agent.py` | Agent settings management (template + persona override support) |
 | `DigiM_AgentPersona.py` | Master of Agent Personas (Excel/RDB) |
 | `DigiM_Auth.py` | Login user master (switchable JSON / RDB backend) |
+| `DigiM_Roles.py` | Role master: lays each group's `Allowed` / `Defaults` / `Agent` under the user's own, and checks it |
 | `DigiM_Tool.py` | Tool set (analytics, history operations, persona integration, etc.) |
 | `DigiM_Util.py` | Common functions |
 | `DigiM_Notion.py` | Notion API integration |
@@ -376,6 +377,7 @@ Then edit `system.env`.
 | `TIMEZONE` | `Asia/Tokyo` | Timezone |
 | `LOGIN_ENABLE_FLG` | `N` | Enable login authentication (`Y` to enable) |
 | `LOGIN_AUTH_METHOD` | `JSON` | Login authentication method (older path). `JSON`: uses `USER_MST_FILE` / `RDB`: uses the PostgreSQL `digim_users` table (auto-created on first access). When `setting.yaml` sets `MST_STORE_METHOD=PostgreSQL` that takes precedence and this value is ignored |
+| `DEFAULT_GROUP` | `User` | Group whose role ([role master](#role-master)) is the base for everyone; people whose groups have no role get this role too |
 | `HISTORY_ARCHIVE_API_TOKEN` | (unset) | Token that enables the API's `/admin/history/*` endpoints (history backup / purge / restore). Unset means they return 403. Has no effect on the WebUI / CLI / scheduler |
 | `COOKIE_SECRET` | (unset) | Key that signs the login cookie. **Always set a long random value of your own**: unset, a fallback written in the source code signs the cookie, and anyone who knows it can make one for any user. Changing it logs everybody out |
 | `AGENT_PERSONA_SOURCE` | `EXCEL` | Source of Agent Personas. `EXCEL`: xlsx under `user/common/agent/persona_data/` / `RDB`: `digim_agent_personas` table / `NOTION`: the Notion DBs named in the agent's `PERSONA_NOTION_DBS` / `BOTH`: Excel and RDB merged. A comma-separated list such as `NOTION,EXCEL` merges in that order (the earlier source wins for the same persona_id) |
@@ -641,6 +643,7 @@ Place the master data under `user/common/mst/`. Files prefixed with `sample_` ar
 | Sample file | Operational file | Purpose |
 |----------------|------------|------|
 | `sample_users.json` | `users.json` | User master |
+| `sample_roles.json` | `roles.json` | Role master (menus, defaults and first agent per group) |
 | `sample_rags.json` | `rags.json` | RAG master |
 | `sample_prompt_templates.json` | `prompt_templates.json` | Prompt templates |
 | `sample_category_map.json` | `category_map.json` | Category definitions |
@@ -663,7 +666,7 @@ PROMPT_TEMPLATE_MST_FILE=prompt_templates.json
 
 #### Editing in the WebUI (Master Maintenance)
 
-Users with `Allowed["Master Maintenance"]: true` get **Master Maintenance** in the view switcher at the top (default `false`). The nine masters are edited on one screen, in the JSON files or the `digim_mst` rows depending on `MST_STORE_METHOD` (users also covers the `digim_users` table of `LOGIN_AUTH_METHOD=RDB`).
+Users with `Allowed["Master Maintenance"]: true` get **Master Maintenance** in the view switcher at the top (default `false`). The ten masters are edited on one screen, in the JSON files or the `digim_mst` rows depending on `MST_STORE_METHOD` (users also covers the `digim_users` table of `LOGIN_AUTH_METHOD=RDB`).
 
 - **Entry** edits one entry at a time (prompt templates one under `PROMPT_TEMPLATE` / `SPEAKING_STYLE` at a time, with the template body as plain text); **Whole document** edits the whole master as JSON. Entries can be added and deleted.
 - The shape is checked before saving (e.g. a template outside `PROMPT_TEMPLATE`, a duplicate `job_id`, or a token written straight into a `services` `PUSH` is an error).
@@ -696,7 +699,7 @@ The one line shown while a turn runs (the WebUI's "⏳ ...", the API's `progress
 
 #### Master-data storage backend
 
-The nine masters under `user/common/mst/` (`users` / `rags` / `prompt_templates` / `notion_db` / `category_map` / `scheduled_jobs` / `session_summary_presets` / `services` / `messages`) switch backend **together** through **`MST_STORE_METHOD`** in `setting.yaml`. Default is **JSON** (files, as before).
+The ten masters under `user/common/mst/` (`users` / `roles` / `rags` / `prompt_templates` / `notion_db` / `category_map` / `scheduled_jobs` / `session_summary_presets` / `services` / `messages`) switch backend **together** through **`MST_STORE_METHOD`** in `setting.yaml`. Default is **JSON** (files, as before).
 
 | Mode | Storage | Notes |
 |---|---|---|
@@ -1064,6 +1067,38 @@ Common keys: `Streaming Mode` / `Memory Use` / `Save Digest` / `Private Mode` / 
 - If individual group names are set, only agents whose `GROUP` matches one of those names are selectable (**OR match**: agents matching any of your groups are eligible)
 - To enable login authentication, set `LOGIN_ENABLE_FLG=Y` in `system.env`
 - To keep the user master in PostgreSQL, set `MST_STORE_METHOD: "PostgreSQL"` in `setting.yaml` (users go into `digim_mst` with the other masters; see [Master-data storage backend](#master-data-storage-backend)). The older `LOGIN_AUTH_METHOD=RDB` path (`digim_users` table, columns `user_id`/`name`/`pw`/`group_cd[JSONB]`/`agent`/`allowed[JSONB]`/`defaults[JSONB]`) only applies while `MST_STORE_METHOD` is `JSON`
+
+#### Role master
+
+The WebUI menus (`Allowed`), the login defaults (`Defaults`) and the first agent (`Agent`) can be **set per group in the role master (the `roles` master)**. The user master then only needs the items that differ for a particular person.
+
+```json
+{
+    "Admin":   {"Name": "Administrators"},
+    "User":    {"Name": "Users",
+                "Allowed": {"RAG Management": false, "Knowledge Explorer": false},
+                "Defaults": {"Streaming Mode": true}},
+    "Analyst": {"Name": "Analysts",
+                "Allowed": {"Performance Explorer": true, "Evaluation": true},
+                "Agent": "agent_10Sample.json"}
+}
+```
+
+- Keys are group names (the same names as a user's `Group` and an agent's `GROUP`). A role holds `Name` (display name) / `Allowed` / `Defaults` / `Agent`.
+- It is stored like the other masters (`user/common/mst/roles.json` when `MST_STORE_METHOD` is JSON, the `roles` row of `digim_mst` when PostgreSQL). Edit and check it under **Roles** in Master Maintenance; changes take effect at each user's next login.
+
+**How each item is decided** (the first of these that has a value)
+
+1. **The user** — `Allowed` / `Defaults` / `Agent` in the user master. An `Agent` of `""` or `"DEFAULT"` counts as no value
+2. **The roles of the user's groups** (in `Group` order) — a menu is available when any of these roles sets it `true`. The `Admin` group gets every menu as `true` except those the `Admin` role sets `false`. `Defaults` and `Agent` come from the role of the earliest group
+3. **The `DEFAULT_GROUP` role** (`system.env`, default `User`) — the base for everyone, filling whatever is still undecided. A role therefore only lists the menus it adds or removes, and a person whose groups have no role is treated like an ordinary user
+4. **Each menu's default** (the defaults under "Allowed keys" above)
+
+- With an empty role master (`{}`) roles are not used and the user master alone decides.
+- The `User` role in the bundled `sample_roles.json` has the same values as the menu defaults. It is read while there is no `roles.json`, and changes nobody's menus. To narrow ordinary users' menus, set those menus to `false` in the `User` role.
+- `User Memory Layers` is chosen by each user and saved in the user master, so it does not go in a role (Master Maintenance warns when it does).
+- The `Agent` of a role should be one the group can select (the agent's `GROUP`). Otherwise the first agent in the list is used, as before.
+- With the masters in PostgreSQL, roles are not used until `digim_mst` has a `roles` row (behaviour as before). Saving under Roles in Master Maintenance creates it.
 
 #### Prompt templates
 
@@ -2082,12 +2117,14 @@ Each `SUPPORT_AGENT` entry accepts the plain **string** form (as before) or a **
         }
     },
     "RAG_QUERY_GENERATOR": {
-        "MAX_CALLS": 1,
         "FIXED": [
             {"AGENT_FILE": "agent_5AQGenUserIntent.json",
              "INHERIT": {"PERSONALITY": ["CHARACTER"], "KNOWLEDGE": ["Identity"]}}
         ],
-        "RANDOM": ["agent_5BQGenGeneralKeywords.json", "agent_5CQGenAgentInterest.json"]
+        "RANDOM": {
+            "MAX_CALLS": 1,
+            "AGENTS": ["agent_5BQGenGeneralKeywords.json", "agent_5CQGenAgentInterest.json"]
+        }
     },
     "DIALOG_DIGEST": "agent_60DialogDigest.json"
 }
@@ -2101,6 +2138,8 @@ Each `SUPPORT_AGENT` entry accepts the plain **string** form (as before) or a **
 | `INHERIT.BOOK` | array of `RAG_NAME` / `true` | Same for BOOK |
 
 **KNOWLEDGE / BOOK are additive, not replacing.** Whatever the support agent declares itself is kept; entries whose `RAG_NAME` already exists are skipped. Only PERSONALITY overrides the named fields (an explicit persona still wins over it).
+
+**Inheriting KNOWLEDGE / BOOK also brings the main agent's `DEFINE_CODE`.** That way the inherited entries' `FILTER` (`DEFINE_CODE`) and Graph `SELF_FROM_DEFINE_CODE` point at the same person as the main agent (or, in a persona run, that persona). Without it they would filter by the support agent's own `DEFINE_CODE`: per-persona knowledge would search every persona's rows (Vector) or select nobody's (Graph `SCOPE_TO_SELF`). For example, when a member of The Round runs, the inherited `Value` is narrowed to that member's graph.
 
 **Why**: previously, making a support agent use the main agent's character and knowledge meant hand-maintaining a full copy in the `7X` / `8X` derivative bands. With `INHERIT` you can point straight at the generic agent and borrow only the fields and knowledge you need — no derivative file required.
 
@@ -2117,27 +2156,29 @@ Register several generators in `RAG_QUERY_GENERATOR` and each one produces **one
 ```json
 "SUPPORT_AGENT": {
     "RAG_QUERY_GENERATOR": {
-        "MAX_CALLS": 2,
         "FIXED": [
             "agent_5AQGenUserIntent.json"
         ],
-        "RANDOM": [
-            "agent_5BQGenGeneralKeywords.json",
-            {"AGENT_FILE": "agent_5CQGenAgentInterest.json",
-             "INHERIT": {"PERSONALITY": ["CHARACTER"]}},
-            {"AGENT_FILE": "agent_5DQGenExample.json", "ACTIVE": false}
-        ]
+        "RANDOM": {
+            "MAX_CALLS": 2,
+            "AGENTS": [
+                "agent_5BQGenGeneralKeywords.json",
+                {"AGENT_FILE": "agent_5CQGenAgentInterest.json",
+                 "INHERIT": {"PERSONALITY": ["CHARACTER"]}},
+                {"AGENT_FILE": "agent_5DQGenExample.json", "ACTIVE": false}
+            ]
+        }
     }
 }
 ```
 
 | Key | Meaning |
 |---|---|
-| `MAX_CALLS` | How many `RANDOM` generators run per turn (**default `2`**; `0` runs the fixed ones only). **`FIXED` ones are not counted and always run** (the example runs 1 fixed + 2 random = 3) |
-| `FIXED` | Generators called on every turn |
-| `RANDOM` | Generators picked up to `MAX_CALLS` (how they are picked is below) |
+| `FIXED` | Generators called on every turn. **Not counted in `MAX_CALLS`** |
+| `RANDOM.MAX_CALLS` | How many of `RANDOM.AGENTS` run per turn (**default `2`**; `0` runs the fixed ones only). The example runs 1 fixed + 2 random = 3 |
+| `RANDOM.AGENTS` | Generators picked up to `MAX_CALLS` (how they are picked is below) |
 
-Each entry in `FIXED` / `RANDOM` is a file name or a dict with these keys:
+Each entry in `FIXED` / `RANDOM.AGENTS` is a file name or a dict with these keys:
 
 | Key | Meaning |
 |---|---|
@@ -2151,7 +2192,7 @@ Each entry in `FIXED` / `RANDOM` is a file name or a dict with these keys:
 | `LOG_TEMPLATE` | The line shown under [RAG context] in Detail Information. Same default as AgentSearch |
 | `TEXT_LIMITS` | Character limit of the block, header included; anything beyond it is cut off. Default `2000` |
 
-The older forms (one string, an array, one dict) still work and are all treated as `RANDOM`, capped by the agent-root `RAG_QUERY_GENERATOR_MAX_CALLS` (default `2`). In the section form `MAX_CALLS` is used and the root value is ignored (Agent Maintenance warns about it).
+The older forms (one string, an array, one dict) still work and are all treated as `RANDOM`, capped by the agent-root `RAG_QUERY_GENERATOR_MAX_CALLS` (default `2`). In the section form `RANDOM.MAX_CALLS` is used and the root value is ignored (Agent Maintenance warns about it). A `RANDOM` array with `MAX_CALLS` directly in the section is also read (same meaning).
 
 **Selection order** (how `RANDOM` ones are picked):
 1. **Thinking Mode** — with `RAG Query` in Thinking Targets, the Thinking Agent reads the `PURPOSE` of each `RANDOM` generator and returns a fitting combination as `rag_query_generators` (up to `MAX_CALLS`). The prompt tells it to pick complementary angles rather than near-duplicates. `FIXED` ones run regardless, so Thinking is not shown them

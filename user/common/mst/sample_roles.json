@@ -1,0 +1,59 @@
+{
+    "Admin": {
+        "Name": "管理者",
+        "Allowed": {
+            "Session Archive": true,
+            "RAG Management": true,
+            "Knowledge Explorer": true,
+            "User Memory Explorer": true,
+            "Performance Explorer": true,
+            "Evaluation": true,
+            "Support Eval": true,
+            "Scheduler": true,
+            "Master Maintenance": true,
+            "Agent Maintenance": true,
+            "Conversation Settings": true,
+            "Feedback": true,
+            "Details": true,
+            "Analytics Knowledge": true,
+            "Analytics Compare": true,
+            "WEB Search": true,
+            "Book": true,
+            "Download Md": true,
+            "Web API": true,
+            "User Memory": true
+        }
+    },
+    "User": {
+        "Name": "一般利用者",
+        "Allowed": {
+            "Session Archive": true,
+            "RAG Management": true,
+            "Knowledge Explorer": true,
+            "User Memory Explorer": false,
+            "Performance Explorer": false,
+            "Evaluation": false,
+            "Support Eval": true,
+            "Scheduler": false,
+            "Master Maintenance": false,
+            "Agent Maintenance": false,
+            "Conversation Settings": true,
+            "Feedback": true,
+            "Details": true,
+            "Analytics Knowledge": true,
+            "Analytics Compare": true,
+            "WEB Search": true,
+            "Book": true,
+            "Download Md": true,
+            "Web API": true,
+            "User Memory": true
+        }
+    },
+    "Analyst": {
+        "Name": "分析担当",
+        "Allowed": {
+            "Performance Explorer": true,
+            "Evaluation": true
+        }
+    }
+}

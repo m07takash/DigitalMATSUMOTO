@@ -303,6 +303,7 @@ def _clear_auth_cookie(cookie_manager):
 
 # User login (JSON / RDB switched by LOGIN_AUTH_METHOD; see DigiM_Auth.py for details)
 import DigiM_Auth as dma_auth
+import DigiM_Roles as dmroles
 
 
 def load_user_master():
@@ -332,6 +333,8 @@ def change_password(user_id: str, current_pw: str, new_pw: str) -> tuple[bool, s
 
 # Set logged-in user info into the session state
 def set_login_user_to_session(user_id: str, user_info: dict):
+    # The user's roles (roles master) under their own Allowed / Defaults / Agent
+    user_info = dmroles.apply(user_info)
     # Group accepts both string and list; normalized to a list internally
     raw_group = user_info.get("Group", "")
     if isinstance(raw_group, list):

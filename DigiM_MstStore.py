@@ -40,6 +40,7 @@ if os.path.exists("system.env"):
 # that renamed a master keeps reading the same file.
 MASTERS = {
     "users":                   ("USER_MST_FILE",            "users.json"),
+    "roles":                   ("",                         "roles.json"),
     "rags":                    ("RAG_MST_FILE",             "rags.json"),
     "prompt_templates":        ("PROMPT_TEMPLATE_MST_FILE", "prompt_templates.json"),
     "notion_db":               ("NOTION_MST_FILE",          "notion_db.json"),

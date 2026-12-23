@@ -308,6 +308,12 @@ def resolve_support_agent(entry, parent_agent_data=None):
         if _add:
             overlay[_sec] = _add
 
+    # Inherited entries filter by DEFINE_CODE (FILTER, SELF_FROM_DEFINE_CODE),
+    # and the support agent's own codes name nobody: without the parent's, a
+    # persona's knowledge searches every persona's rows, or none.
+    if (overlay.get("KNOWLEDGE") or overlay.get("BOOK")) and isinstance(parent_agent_data.get("DEFINE_CODE"), dict):
+        overlay["DEFINE_CODE"] = dict(parent_agent_data["DEFINE_CODE"])
+
     return SupportAgentRef(name, overlay) if overlay else name
 
 
@@ -320,6 +326,10 @@ def _apply_support_overlay(agent_data, overlay):
         merged = dict(agent_data.get("PERSONALITY") or {})
         merged.update(_pers)
         agent_data["PERSONALITY"] = merged
+    if overlay.get("DEFINE_CODE"):
+        merged = dict(agent_data.get("DEFINE_CODE") or {})
+        merged.update(overlay["DEFINE_CODE"])
+        agent_data["DEFINE_CODE"] = merged
     for _sec in ("KNOWLEDGE", "BOOK"):
         _add = overlay.get(_sec)
         if not _add:

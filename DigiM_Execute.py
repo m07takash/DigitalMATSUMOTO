@@ -126,9 +126,11 @@ def _resolve_contents(contents_setting, in_contents, results):
 def _rag_query_generator_section(support_agent):
     """`SUPPORT_AGENT.RAG_QUERY_GENERATOR` as (fixed entries, random entries,
     MAX_CALLS or None). The section form is
-        {"MAX_CALLS": 2, "FIXED": [...], "RANDOM": [...]}
-    Older forms — one file name, a list, or one {"AGENT_FILE": ...} — are all
-    RANDOM, capped by the agent-root RAG_QUERY_GENERATOR_MAX_CALLS."""
+        {"FIXED": [...], "RANDOM": {"MAX_CALLS": 2, "AGENTS": [...]}}
+    MAX_CALLS sits in RANDOM because it counts only those. Also read:
+    {"MAX_CALLS": 2, "FIXED": [...], "RANDOM": [...]}, and the older forms —
+    one file name, a list, or one {"AGENT_FILE": ...} — which are all RANDOM,
+    capped by the agent-root RAG_QUERY_GENERATOR_MAX_CALLS."""
     raw = (support_agent or {}).get("RAG_QUERY_GENERATOR")
     if not raw:
         return [], [], None
@@ -137,7 +139,10 @@ def _rag_query_generator_section(support_agent):
         return [v] if isinstance(v, (str, dict)) else (v if isinstance(v, list) else [])
 
     if isinstance(raw, dict) and "AGENT_FILE" not in raw:
-        return _as_list(raw.get("FIXED")), _as_list(raw.get("RANDOM")), raw.get("MAX_CALLS")
+        rnd = raw.get("RANDOM")
+        if isinstance(rnd, dict) and "AGENT_FILE" not in rnd:
+            return _as_list(raw.get("FIXED")), _as_list(rnd.get("AGENTS")), rnd.get("MAX_CALLS", raw.get("MAX_CALLS"))
+        return _as_list(raw.get("FIXED")), _as_list(rnd), raw.get("MAX_CALLS")
     return [], _as_list(raw), None
 
 
