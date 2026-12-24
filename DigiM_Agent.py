@@ -804,6 +804,46 @@ def _apply_persona(agent_data, persona):
     return agent_data
 
 
+def persona_engine_name(persona):
+    """The LLM engine a persona answers with: one of the agent's ENGINE.LLM
+    names. "" (empty or USER) means the engine the run picked."""
+    name = str((persona or {}).get("engine") or "").strip()
+    return "" if name.upper() == "USER" else name
+
+
+def _named_llm_engines(agent_file):
+    # Read from the JSON: a built agent keeps only the engine it was flattened to.
+    conf = ((_read_agent_json(agent_file) or {}).get("ENGINE") or {}).get("LLM") or {}
+    if not isinstance(conf, dict) or "FUNC_NAME" in conf:
+        return {}
+    return {k: v for k, v in conf.items() if k != "DEFAULT" and isinstance(v, dict)}
+
+
+def check_persona_engines(agent_file, personas):
+    """Raise when a persona names an LLM engine the agent does not define."""
+    named = _named_llm_engines(agent_file)
+    bad = [f"{p.get('name') or p.get('persona_id')}: {persona_engine_name(p)!r}"
+           for p in personas or [] if persona_engine_name(p) and persona_engine_name(p) not in named]
+    if bad:
+        raise ValueError(
+            f"Persona engine not defined in ENGINE.LLM of {resolve_agent_file(agent_file)} — "
+            + "; ".join(bad)
+            + (f" (engines: {', '.join(named)})" if named else " (the agent has no named engines)"))
+
+
+def apply_persona_engine(agent, agent_file, persona):
+    """Swap the persona's own engine in over the run's pick (WebUI / API).
+    Returns its name, or "" when the persona keeps the pick."""
+    name = persona_engine_name(persona)
+    if not name:
+        return ""
+    check_persona_engines(agent_file, [persona])
+    import copy
+    agent.agent.setdefault("ENGINE", {})["LLM"] = copy.deepcopy(_named_llm_engines(agent_file)[name])
+    agent.set_property(agent.agent)
+    return name
+
+
 # Agent
 class DigiM_Agent:
     def __init__(self, agent_file, persona=None):

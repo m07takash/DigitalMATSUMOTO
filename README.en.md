@@ -2783,6 +2783,7 @@ Chosen with **Persona mode** under "Personas:" in the sidebar (default: the agen
 | `character_file` | str | File name under `character/` |
 | `character_icon` | str | Image for the answer avatar in the WebUI. A path from the app root or `character/`, or a URL (a files property in Notion) |
 | `character_image` | str | Portrait of the persona (same forms). Used for the avatar, cropped square from the top, when `character_icon` is empty |
+| `engine` | str | The engine this persona answers with. A name from the template's `ENGINE.LLM` (e.g. `Claude-Opus-5.6`) wins over the engine picked in the WebUI or API; empty or `USER` uses the pick. A name the template lacks is an error (the turn stops before anyone answers) |
 | `active` | `Y`/`N` | Logical deletion |
 
 **Notion schema** (one page per persona):

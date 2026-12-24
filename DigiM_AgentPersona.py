@@ -45,7 +45,7 @@ _PERSONA_COLUMNS = [
     "company", "dept", "name", "act", "purpose",
     "personality", "habits", "knowledge", "define_code",
     "character_text", "character_file", "active",
-    "character_image", "character_icon",
+    "character_image", "character_icon", "engine",
 ]
 _JSON_COLUMNS = {"org", "personality", "define_code"}
 _LIST_COLUMNS = {"habits", "knowledge"}

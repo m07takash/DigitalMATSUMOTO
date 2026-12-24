@@ -1247,6 +1247,8 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
     timestamp_log += "[02.Agent setup start]" + str(datetime.now()) + "<br>"
     agent = dma.DigiM_Agent(agent_file, persona=persona)
     dma.apply_overwrite(agent, overwrite_items)
+    # A persona with its own engine answers with it, whatever the run picked.
+    _persona_engine = dma.apply_persona_engine(agent, agent_file, persona)
 
     # Build content context
     contents_context = ""
@@ -1732,6 +1734,9 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
             "persona_id": getattr(agent, "persona_id", "") or "",
             "persona_name": getattr(agent, "persona_name", "") or "",
         }
+        if _persona_engine:
+            # Tells the reader of the session's engine that this one was not the pick.
+            setting_chat_dict["persona_engine"] = _persona_engine
         _stored_query_text = dmt.strip_skill_wraps(user_query)
         # Re-counted rather than reused: this number is the memory budget for
         # the text actually stored, so it has to describe that text.
@@ -2876,6 +2881,8 @@ def DigiMatsuExecute_Practice(service_info, user_info, session_id, session_name,
 
                 # Phase 6/7: Decide multi-persona parallel execution within a step based on chain.PERSONAS
                 step_personas = _resolve_step_personas(chain.get("PERSONAS"), in_personas, in_agent_file, in_execution)
+                # A persona engine the agent lacks stops the turn before anyone answers.
+                dma.check_persona_engines(agent_file, step_personas)
 
                 response = ""
                 # Use rag_query_text only for the first chain step
@@ -3470,6 +3477,8 @@ def DigiMatsuExecute_MultiPersona(service_info, user_info, session_id, session_n
 
     errors = []
     try:
+        # Inside the try, so the lock still comes off.
+        dma.check_persona_engines(in_agent_file, in_personas)
         done_count = 0
         for rec in _run_personas(in_personas, in_execution, _run_one, _count,
                                  query=in_rag_query_text or user_query):

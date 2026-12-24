@@ -237,11 +237,18 @@ def get_last_engine_name(session_id):
     session_file_active_dict = {k: v for k, v in session_file_dict.items() if isinstance(v, dict) and v.get("SETTING", {}).get("FLG") == "Y"}
     if not session_file_active_dict:
         return ""
-    max_seq = max_seq_dict(session_file_active_dict)
-    max_sub_seq = max_seq_dict(session_file_active_dict[max_seq])
-    setting = session_file_active_dict[max_seq][max_sub_seq].get("setting", {})
-    engine = setting.get("engine", {})
-    return engine.get("NAME", engine.get("MODEL", ""))
+    # The newest answer given with the run's pick: one given with a persona's
+    # own engine (setting.persona_engine) says nothing about the pick.
+    def _desc(keys):
+        return sorted((k for k in keys if str(k).isdigit()), key=int, reverse=True)
+    for _seq in _desc(session_file_active_dict):
+        for _sub in _desc(session_file_active_dict[_seq]):
+            setting = (session_file_active_dict[_seq][_sub] or {}).get("setting", {}) or {}
+            if setting.get("persona_engine"):
+                continue
+            engine = setting.get("engine", {}) or {}
+            return engine.get("NAME", engine.get("MODEL", ""))
+    return ""
 
 # Get the session active state
 def get_active_session(session_id):
