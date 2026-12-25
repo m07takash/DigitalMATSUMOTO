@@ -330,6 +330,36 @@
                     "digest": "Y"
                 },
                 "ACTIVE": true
+            },
+            "GPT-6.2-Sol-Azure": {
+                "NAME": "GPT-6.2-Sol-Azure",
+                "FUNC_NAME": "generate_response_T_azure_openai",
+                "MODEL": "gpt-6.2-sol",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
+            },
+            "GPT-6.2-Sol-Bedrock": {
+                "NAME": "GPT-6.2-Sol-Bedrock",
+                "FUNC_NAME": "generate_response_T_bedrock_openai",
+                "MODEL": "us.openai.gpt-6.2-sol",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 10000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
             }
         },
         "IMAGEGEN": {
@@ -407,6 +437,24 @@
                     "digest": "Y"
                 },
                 "ACTIVE": true
+            },
+            "GPT-Image-2.6-Azure": {
+                "NAME": "GPT-Image-2.6-Azure",
+                "FUNC_NAME": "generate_image_azure_dalle",
+                "MODEL": "gpt-image-2.6-sunburst",
+                "PARAMETER": {
+                    "size": "1024x1024",
+                    "quality": "high"
+                },
+                "TOKENIZER": "",
+                "MEMORY": {
+                    "limit": 3000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
             }
         },
         "TTS": {

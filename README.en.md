@@ -200,6 +200,7 @@ and RAG (ChromaDB).
 | `DigiM_VAnalytics.py` | Knowledge usage analysis |
 | `DigiM_Guardrail.py` | Outbound guardrail that masks or blocks confidential data (API keys / PII) just before it reaches a web-search API |
 | `DigiM_Graph.py` | GraphRAG (pure-structure knowledge graph: ingestion, entity resolution, path+neighborhood retrieval, usage analysis) |
+| `DigiM_GraphDraft.py` | Knowledge Explorer's Add graph (draft nodes and edges together, draft with an LLM, show the graph code, write it on Save Graph) |
 | `DigiM_GraphBuilder.py` | Knowledge-graph ingestion batch CLI (builds graph.json from mapping.json / dictionary.json) |
 | `DigiM_GraphUtility.py` | Graph Utility rendering (deterministic-layout SVG, retrieval/generation views, tables) |
 | `DigiM_GeneFeedback.py` | User feedback (CSV/Notion storage) |
@@ -614,6 +615,32 @@ sudo systemctl reload nginx
 ### 8. Deploying to a closed network (Azure)
 
 To deploy into a closed (air-gapped) Azure environment where pip / Git / apt are unavailable, carry a pre-built Docker image over in its entirety from an internet-connected environment. For the full procedure — saving and splitting the image as a tar, transferring and loading it, and switching to Azure OpenAI (changing `FUNC_NAME` in the agent definitions) — see [docs/SETUP_OFFLINE_DOCKER.en.md](docs/SETUP_OFFLINE_DOCKER.en.md).
+
+#### One-step switch to Azure / AWS (`scripts/switch_cloud.py`)
+
+Switches the agents' engines, embedding, transcription and web search to Azure or AWS in one go. Without options it **only shows the plan**; it writes only with `--apply`, taking a snapshot first so the switch can be undone.
+
+```bash
+python3 scripts/switch_cloud.py azure            # plan only (nothing is written)
+python3 scripts/switch_cloud.py azure --apply    # switch
+python3 scripts/switch_cloud.py aws --apply
+python3 scripts/switch_cloud.py restore user/common/agent/_backup/cloud_switch_azure_<timestamp> --apply
+python3 scripts/switch_cloud.py status           # where each agent runs now
+```
+
+| What | Azure | AWS |
+|---|---|---|
+| `ENGINE.LLM` of every agent | The Azure OpenAI (Azure AI Foundry) engines become `ACTIVE` and `DEFAULT`, all others `ACTIVE: false`. An agent without one gets a copy of its GPT engine as `<name>-Azure` (`MODEL` is the deployment name) | The same with Bedrock; a missing one is added as `<name>-Bedrock` (`MODEL` is the inference profile `us.openai.<model>`) |
+| `ENGINE.IMAGEGEN` | Switched the same way to `generate_image_azure_dalle` | No Bedrock image engine, so left as is (and listed) |
+| Embedding and transcription (`system.env`) | `EMBED_PROVIDER` / `TRANSCRIBE_PROVIDER` set to `azure` | Not supported, so left as is (and listed) |
+| Web search (`setting.yaml`) | `WEB_SEARCH_DEFAULT` set to `AzureOpenAI`; the other `WEB_SEARCH_ENGINES_AVAILABLE` entries commented out | The same with `Bedrock` |
+
+At the end it lists **the models to deploy and the agents that use them** (by default / selectable), the web search, embedding and transcription models, the `system.env` keys needed (set or not set, never the values), what cannot move into the closed network (read-aloud; on AWS also images, embedding and transcription), and persona `Engine` settings that have to be cleared. The same list is kept in the snapshot as `report.md`.
+
+- Restart the WebUI / API / scheduler after switching (`system.env` and `setting.yaml` are read at start-up)
+- A persona's `Engine` can only be an engine that is active (`ACTIVE`) in the agent. One pointing at an engine the switch turned off stops the turn with an error at the start, so nothing is called outside the closed network. Clear the listed ones (empty or `USER`) in Notion and so on
+- For embedding, deploy the same model on Azure that the RAG data was made with (a different model gives vectors that do not match, and every RAG would have to be rebuilt)
+- The snapshot also holds a copy of `system.env` (with API keys, so it is kept with permission 600). Delete it once it is no longer needed
 
 ---
 
@@ -2783,7 +2810,7 @@ Chosen with **Persona mode** under "Personas:" in the sidebar (default: the agen
 | `character_file` | str | File name under `character/` |
 | `character_icon` | str | Image for the answer avatar in the WebUI. A path from the app root or `character/`, or a URL (a files property in Notion) |
 | `character_image` | str | Portrait of the persona (same forms). Used for the avatar, cropped square from the top, when `character_icon` is empty |
-| `engine` | str | The engine this persona answers with. A name from the template's `ENGINE.LLM` (e.g. `Claude-Opus-5.6`) wins over the engine picked in the WebUI or API; empty or `USER` uses the pick. A name the template lacks is an error (the turn stops before anyone answers) |
+| `engine` | str | The engine this persona answers with. A name from the template's `ENGINE.LLM` (e.g. `Claude-Opus-5.6`) wins over the engine picked in the WebUI or API; empty or `USER` uses the pick. A name the template lacks, or an engine it has turned off (`ACTIVE: false`), is an error (the turn stops before anyone answers) |
 | `active` | `Y`/`N` | Logical deletion |
 
 **Notion schema** (one page per persona):
@@ -3594,6 +3621,7 @@ Switch between **Collection (VectorDB)** / **Graph** / **PageIndex** via radio b
 > **Graph (knowledge-graph browser):** A 2-tab view of the graph's **static state**:
 >
 > - **概要・メンテ (Overview & Maintenance) tab**: totals, per-type / per-domain / hub / predicate distributions, **data-quality** checks (isolated nodes / missing type or domain / duplicate-name candidates / predicate variants), and **Node / Edge editing** via `st.data_editor` (inline edit of name / type / domains / aliases / **active** — the `active=Y/N` logical-delete flag), plus **Add-new node / Add-new edge** forms, a **Show deleted** toggle for restoring `active=N` rows, and **Bulk Excel update** (download all rows → edit locally → upload to apply Create/Update/Delete in one shot. Blank `id` = create / `active=N` = logical delete / rows missing from Excel = logical delete. A preview of `create N / update M / delete K` is shown before Apply). Edits are persisted atomically via `save_graph_atomic`; retrieval afterwards filters `active=N` out via `filter_active`
+> - **Add graph** (inside node / edge editing): draft nodes and edges together and write them all with **Save Graph** — nothing goes into `graph.json` before that. Three tables: **Edges** (subject / type / relation / object / type / props, props as `key=value; key=value`), **Node props** (numbers, dates, titles) and **Node settings** (type, aliases, domains; optional), plus **Domains / As of / Source ID** for the whole draft (they become the edges' and props' `domains`, `create_date` / `as_of` and `source_ids`). As you edit it shows what Save Graph will do (new / existing / renamed to a dictionary canonical name / restored from deleted / dropped self-loops), warnings (vague or new relations, number- or date-only nodes, aliases of 2 characters or fewer) and the **graph code** — the `{"triples":[…],"node_props":[…]}` Update RAG reads from a graph column — with a copy button and an optional Notion paste form. Saving runs the same steps as Update RAG's ingestion (dictionary canonical names, lane STRUCTURED). **Draft from text with LLM** drafts it from a text (the graph's `extractor_agent`, told the known nodes, relations and dictionary aliases). The existing nodes, relations and `dictionary.json` can be browsed in the same place. A rebuild from changed sources does not keep it, so paste the graph code into the source (e.g. the Notion knowledge-graph column) to keep it
 > - **ナレッジグラフ (Knowledge Graph) tab**: node multiselect (empty = whole graph) + hops + label top-N hubs + color-by-type, wrapped in an `st.form` so the screen only re-renders on the **「検索」button** click (avoids expensive redraws on every widget change). The selected nodes' ego networks are unioned using BFS-traversal edges only (excludes induced back-edges — no "phantom" lines missing from the adjacency list); picked nodes get a skyblue ring highlight; **hovering a node** dims all edges except those incident to it (blue) and reveals its label. Legend is rendered as external HTML chips above the SVG
 >
 > Per-turn retrieval/generation overlays moved to the Chat sidebar's **Analytics Results - Knowledge Utility** button (see below).

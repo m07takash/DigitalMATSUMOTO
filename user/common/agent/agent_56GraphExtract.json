@@ -54,6 +54,36 @@
                     "digest": "Y"
                 },
                 "ACTIVE": true
+            },
+            "GPT-6-Luna-Azure": {
+                "NAME": "GPT-6-Luna-Azure",
+                "FUNC_NAME": "generate_response_T_azure_openai",
+                "MODEL": "gpt-6-luna",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
+            },
+            "GPT-6-Luna-Bedrock": {
+                "NAME": "GPT-6-Luna-Bedrock",
+                "FUNC_NAME": "generate_response_T_bedrock_openai",
+                "MODEL": "us.openai.gpt-6-luna",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
             }
         }
     },

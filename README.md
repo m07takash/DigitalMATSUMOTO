@@ -202,6 +202,7 @@ RAG（ChromaDB）を組み合わせて動的に生成します。
 | `DigiM_VAnalytics.py` | 知識活用分析 |
 | `DigiM_Guardrail.py` | Web検索APIへの送信直前で秘匿情報（APIキー/PII等）をマスク・遮断するガードレール |
 | `DigiM_Graph.py` | GraphRAG（純構造の知識グラフ: 取込・エンティティ解決・経路+近傍検索・利用分析） |
+| `DigiM_GraphDraft.py` | Knowledge Explorer の Add graph（ノードとエッジをまとめて下書き・LLM で下書き・グラフコードの表示・Save Graph で保存） |
 | `DigiM_GraphBuilder.py` | 知識グラフの取込バッチCLI（mapping.json / dictionary.json から graph.json を生成） |
 | `DigiM_GraphUtility.py` | Graph Utility の描画（決定的レイアウトのSVG・検索/生成ビュー・テーブル） |
 | `DigiM_GeneFeedback.py` | ユーザーフィードバック（CSV/Notion保存） |
@@ -617,6 +618,32 @@ sudo systemctl reload nginx
 ### 8. 閉域ネットワーク（Azure）への構築
 
 pip / Git / apt が使えない閉域ネットワーク下の Azure 環境へ構築する場合は、ネット接続環境でビルド済みの Docker イメージを丸ごと持ち込む方式をとります。tar 化・分割転送・ロードから、Azure OpenAI への切り替え（エージェント定義の `FUNC_NAME` 変更）までの一連の手順は [docs/SETUP_OFFLINE_DOCKER.md](docs/SETUP_OFFLINE_DOCKER.md) を参照してください。
+
+#### Azure / AWS へのワンタッチ切り替え（`scripts/switch_cloud.py`）
+
+エージェントのエンジン・埋め込み・文字起こし・Web 検索を、Azure か AWS にまとめて切り替えます。何もつけずに実行すると**計画を出すだけ**で、`--apply` をつけたときだけ書き込みます（書き込む前に、元に戻せるスナップショットを取ります）。
+
+```bash
+python3 scripts/switch_cloud.py azure            # 計画だけ（何も書かない）
+python3 scripts/switch_cloud.py azure --apply    # 切り替える
+python3 scripts/switch_cloud.py aws --apply
+python3 scripts/switch_cloud.py restore user/common/agent/_backup/cloud_switch_azure_<日時> --apply
+python3 scripts/switch_cloud.py status           # 各エージェントが今どこで動くか
+```
+
+| 対象 | Azure | AWS |
+|---|---|---|
+| 全エージェントの `ENGINE.LLM` | Azure OpenAI（Azure AI Foundry）のエンジンを `ACTIVE`・`DEFAULT` にし、ほかは `ACTIVE: false`。無いエージェントには GPT エンジンの写しを `<名前>-Azure` で足す（`MODEL` はデプロイ名） | Bedrock のエンジンを同様に。無ければ `<名前>-Bedrock`（`MODEL` は推論プロファイル `us.openai.<モデル>`） |
+| `ENGINE.IMAGEGEN` | `generate_image_azure_dalle` に同様に切り替え | Bedrock の画像生成が無いのでそのまま（一覧に出す） |
+| 埋め込み・文字起こし（`system.env`） | `EMBED_PROVIDER` / `TRANSCRIBE_PROVIDER` を `azure` に | 対応が無いのでそのまま（一覧に出す） |
+| Web 検索（`setting.yaml`） | `WEB_SEARCH_DEFAULT` を `AzureOpenAI` にし、`WEB_SEARCH_ENGINES_AVAILABLE` のほかは行頭 `#` で外す | `Bedrock` に同様 |
+
+最後に、**デプロイが必要なモデルと、それを使うエージェント**（既定で使う / 選べる）・Web 検索・埋め込み・文字起こしのモデル、`system.env` に要るキー（値は出さず、設定済みかだけ）、閉域に移せないもの（読み上げ、AWS の画像・埋め込み・文字起こし）、外す必要のあるペルソナの `Engine` 設定を一覧で出します。スナップショットの中にも `report.md` として残ります。
+
+- 切り替えた後は WebUI / API / スケジューラを再起動する（`system.env` と `setting.yaml` は起動時に読む）
+- ペルソナの `Engine` は、エージェントで有効（`ACTIVE`）なエンジンだけが使える。切り替えで無効になったエンジンを指していると、ターンの最初にエラーになる（閉域の外へ呼び出さないため）。一覧に出たものは Notion などで空か `USER` にする
+- 埋め込みは、RAG を作ったときと同じモデルを Azure にデプロイする（違うモデルにするとベクトルが合わず、全 RAG の作り直しになる）
+- スナップショットには `system.env` の写しも入る（API キーを含むので権限 600 で置く）。不要になったら消す
 
 ---
 
@@ -2819,7 +2846,7 @@ Practiceの各CHAINステップで、その**ステップだけ**を複数ペル
 | `character_file` | str | `character/` 配下のファイル名 |
 | `character_icon` | str | WebUI の回答アイコンの画像。アプリのフォルダか `character/` からのパス、または URL（Notion ではファイル列） |
 | `character_image` | str | 人物の画像（同上）。`character_icon` が無いとき、上端から正方形に切り抜いてアイコンに使う |
-| `engine` | str | このペルソナが答えるエンジン。テンプレの `ENGINE.LLM` にある名前（例 `Claude-Opus-5.6`）を書くと、WebUI や API で選んだエンジンより優先する。空か `USER` なら選んだエンジン。テンプレに無い名前はエラー（誰も答える前にターンを止める） |
+| `engine` | str | このペルソナが答えるエンジン。テンプレの `ENGINE.LLM` にある名前（例 `Claude-Opus-5.6`）を書くと、WebUI や API で選んだエンジンより優先する。空か `USER` なら選んだエンジン。テンプレに無い名前や、テンプレで無効（`ACTIVE: false`）のエンジンはエラー（誰も答える前にターンを止める） |
 | `active` | `Y`/`N` | 論理削除 |
 
 **Notionスキーマ**（1ページ1ペルソナ）:
@@ -3653,6 +3680,7 @@ Knowledge Explorerは、RAGデータの分析画面です。サイドバーの�
 > **Graph（ナレッジグラフ ブラウザ）：** GraphRAG の知識グラフ自体の**静的な状態**を眺めるための 2 タブ構成:
 >
 > - **概要・メンテ タブ**: 総ノード/エッジ数・型別分布・ドメイン別分布・最ハブノード top10・述語頻度 top20 のメトリクス群 + **データ品質**（孤立ノード / 型/ドメイン未指定 / 重複名候補 / 述語バリアント）+ **ノード / エッジ 編集**（`st.data_editor` で名前・型・ドメイン・エイリアス・**有効**（`active=Y/N` の論理削除フラグ）をインライン編集、**新規ノード追加 / 新規エッジ追加** フォーム、**削除済みも表示** チェックで復活対応）+ **Excel 一括更新**（全件ダウンロード → 手元で編集 → 全件アップロードで CRUD をまとめて適用。空 `id` 行 = 新規作成 / `active=N` = 論理削除 / Excel から消えた行 = 論理削除。Apply 前に「新規 N / 更新 M / 削除 K」のプレビューを表示）。編集は `save_graph_atomic` で原子的に `graph.json` に保存され、以降の検索は `filter_active` を通して `active=N` を除外
+> - **Add graph**（ノード / エッジ 編集の中）: ノードとエッジをまとめて下書きして、**Save Graph** でまとめて保存する。それまで `graph.json` には書かない。表は3つ — **Edges**（subject / 型 / relation / object / 型 / props。props は `キー=値; キー=値`）、**Node props**（数値・日付・肩書きなど）、**Node settings**（型・別名・ドメイン、任意）。全体の **Domains / As of / Source ID** も指定できる（辺と属性の `domains` / `create_date`・`as_of` / `source_ids` になる）。編集に合わせて、**保存される内容の一覧**（新規 / 既存 / 辞書の別名で正式名に直したもの / 削除済みの復活 / 自己ループで捨てる辺）と、曖昧な述語・新しい述語・数値や日付だけのノード・2文字以下の別名の警告、**グラフコード**（Update RAG がグラフ列から読む `{"triples":[…],"node_props":[…]}`。コピーボタンつき、Notion に貼る形にもできる）を出す。保存は Update RAG の取り込みと同じ処理（辞書の正式名・lane STRUCTURED）。**Draft from text with LLM** で文章から下書きを作れる（グラフの `extractor_agent` に、既知のノード・述語・辞書の別名を渡す）。既存のノード・述語・`dictionary.json` も同じ所で見られる。ソースが変わって作り直されたグラフには残らないので、残すときはグラフコードを Notion のナレッジグラフ列などのソースに貼る
 > - **ナレッジグラフ タブ**: ノード multiselect（複数選択可 / 空 = 全体）+ 周辺展開ホップ + ラベル上位 N ハブ + 型で色分け、を `st.form` にまとめて **「検索」ボタン押下時のみ** 画面更新（ウィジェット操作ごとの重い再描画を回避）。選択ノードのエゴネットワーク（BFS 走査エッジのみ = 「一覧に無い謎の線」を排除）を union で描画、選択ノードはスカイブルー環でハイライト、各ノードに `hover` すると隣接エッジがブルーで強調＆非ハブノードの label も表示。凡例は SVG の外に別 HTML チップで表示
 >
 > ターンごとの検索/生成オーバーレイ分析は Chat サイドバーの **Analytics Results - Knowledge Utility** 側に移動しました（下記）。

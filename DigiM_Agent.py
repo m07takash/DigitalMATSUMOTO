@@ -813,10 +813,12 @@ def persona_engine_name(persona):
 
 def _named_llm_engines(agent_file):
     # Read from the JSON: a built agent keeps only the engine it was flattened to.
+    # Inactive engines are left out: in a closed network they are the ones that
+    # would call outside.
     conf = ((_read_agent_json(agent_file) or {}).get("ENGINE") or {}).get("LLM") or {}
     if not isinstance(conf, dict) or "FUNC_NAME" in conf:
         return {}
-    return {k: v for k, v in conf.items() if k != "DEFAULT" and isinstance(v, dict)}
+    return {k: v for k, v in conf.items() if k != "DEFAULT" and isinstance(v, dict) and is_entry_active(v)}
 
 
 def check_persona_engines(agent_file, personas):
@@ -826,7 +828,7 @@ def check_persona_engines(agent_file, personas):
            for p in personas or [] if persona_engine_name(p) and persona_engine_name(p) not in named]
     if bad:
         raise ValueError(
-            f"Persona engine not defined in ENGINE.LLM of {resolve_agent_file(agent_file)} — "
+            f"Persona engine not an active engine in ENGINE.LLM of {resolve_agent_file(agent_file)} — "
             + "; ".join(bad)
             + (f" (engines: {', '.join(named)})" if named else " (the agent has no named engines)"))
 

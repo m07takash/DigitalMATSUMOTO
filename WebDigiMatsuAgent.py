@@ -3413,6 +3413,10 @@ def _graph_utility_pane(graph_names, agent_graph_rags, persona_define_code=None)
                     else:
                         st.error("Add failed (source / target node not found).")
 
+        # ---- Add graph: nodes + edges drafted together, saved on Save Graph ----
+        import DigiM_GraphDraft as _dmgd
+        _dmgd.render_add_graph(_gname, _gdir, _graph_raw)
+
         # ---- Bulk Excel update (export all → edit → import all) ----
         # Full-download / full-upload CRUD. Non-editable columns (id,
         # degree, etc.) are ignored during diff computation. When the
