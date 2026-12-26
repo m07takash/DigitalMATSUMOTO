@@ -4323,7 +4323,7 @@ LLM 講評は汎用ヘルパー `DigiM_Evaluation.llm_evaluate()` が `report_md
 | `default_agent() -> str` | 「Run analysis の LLM 構造化分析」で使う **専用エージェント** ファイル名。指定するとエージェント選択の代わりに固定表示 (再現性重視) |
 | `list_categories() -> list[str]` | Run analysis 前に表示するカテゴリー選択チェックボックス群のラベル。指定カテゴリのみ集計 / render / report / save |
 | `llm_augment(result, agent_file, service_info, user_info, categories=None) -> dict` | Run analysis 時に自動発火。カテゴリごとの LLM 構造化分析 (例: 人格形成のルーブリック、目標の構造抽出) を **並列** 実行し、`{session_state_key: cache_entry}` を返す。エラーは `_llm_augment_errors` 特殊キーで surface |
-| `render_tools(service_info, user_info) -> None` | アップロード欄の前に、プラグイン独自の画面を出す（例: Persona Evaluation のテストセット作成） |
+| `render_tools(service_info, user_info) -> None` | アップロード欄の前に、プラグイン独自の画面を出す（例: 3×3 Persona Test のテストセット作成） |
 
 ### UI フロー
 
@@ -4390,7 +4390,7 @@ LLM 講評は汎用ヘルパー `DigiM_Evaluation.llm_evaluate()` が `report_md
 - **🔄 分類をリセット** で全手動変更をクリア
 - 表示は Answer/GT どちらも **同一文の重複を dedup** (LLM が同じ文を複数の対と結ぶ N:M ケースも一覧はスッキリ)
 
-#### Persona Evaluation プラグイン
+#### 3×3 Persona Test プラグイン
 
 エージェント（またはそのペルソナ）が、期待するペルソナを表現できているかを確かめます。質問は9問で、**何についての質問か（ジブン自身／他者／世界）× どんな状況か（安定／変化／架空）** の3×3で1問ずつです。
 

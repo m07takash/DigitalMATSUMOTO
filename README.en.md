@@ -4264,7 +4264,7 @@ Adding any of these to your `Plugin` class unlocks matching UI behaviour:
 | `default_agent() -> str` | Dedicated agent file name used by the **Run analysis** structured-scoring pipeline. When set, the UI pins this agent instead of showing an agent picker at the top — reproducibility over flexibility. |
 | `list_categories() -> list[str]` | Pre-run category checkbox filter. Only the selected categories are analysed / rendered / included in the report / persisted. |
 | `llm_augment(result, agent_file, service_info, user_info, categories=None) -> dict` | Fires automatically inside Run analysis. Runs per-category structured LLM extraction (e.g. Identity narrative rubric, Goals structural extraction) **in parallel** and returns `{session_state_key: cache_entry}` for the WebUI to inject. Per-category exceptions are captured under the `_llm_augment_errors` key so one broken category doesn't sink the whole pass. |
-| `render_tools(service_info, user_info) -> None` | Draws the plugin's own tools above the upload (e.g. Persona Evaluation's test-set generator) |
+| `render_tools(service_info, user_info) -> None` | Draws the plugin's own tools above the upload (e.g. 3×3 Persona Test's test-set generator) |
 
 ### UI flow
 
@@ -4331,7 +4331,7 @@ Scores 7 personality theories at once: Big Five / Schwartz Value Theory / Self-D
 - **🔄 Reset classifications** wipes every manual override
 - Both sides deduplicate the display (LLM's N:M mappings that repeat the same Answer or GT sentence are collapsed to a single row; counts reflect unique goals)
 
-#### Persona Evaluation plugin
+#### 3×3 Persona Test plugin
 
 Checks whether an agent (or one of its personas) comes across as the persona it is meant to be. Nine questions, one per cell of a 3x3 grid: **what the question is about (the persona itself / others / the world) × what kind of situation (stable / changing / fictional)**.
 

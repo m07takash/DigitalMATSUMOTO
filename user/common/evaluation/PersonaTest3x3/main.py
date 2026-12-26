@@ -1,4 +1,4 @@
-"""Persona Evaluation — does an agent (or one of its personas) come across as
+"""3×3 Persona Test — does an agent (or one of its personas) come across as
 the persona it is meant to be?
 
 Nine questions on a 3x3 grid: whose matter it is (the persona itself / others
@@ -182,10 +182,10 @@ def test_set_xlsx(rows):
             cell.alignment = Alignment(wrap_text=True, vertical="top")
     # A sheet without a Question column is skipped by Batch Test.
     about = wb.create_sheet("_About")
-    for line in ([["Persona Evaluation test set"],
+    for line in ([["3×3 Persona Test — test set"],
                   ["1. Chat: choose the Target Agent (and only the Target Persona), then Batch Test with this file."],
                   ["   Memory No is empty, so every question is answered without the conversation history."],
-                  ["2. Evaluation > Persona Evaluation: upload the batch result and press Run analysis."],
+                  ["2. Evaluation > 3×3 Persona Test: upload the batch result and press Run analysis."],
                   [""], ["Quadrant", "Subject", "Situation", "What the question is about"]]
                  + [[q["id"], q["subject"], q["situation"], QUADRANT_TEXT[q["id"]]] for q in QUADRANTS]):
         about.append(line)
@@ -229,8 +229,8 @@ def _grid(rows):
 
 
 class Plugin:
-    name = "PersonaEvaluation"
-    display_name = "Persona Evaluation"
+    name = "PersonaTest3x3"
+    display_name = "3×3 Persona Test"
     description = ("Does the agent / persona come across as intended? Nine questions on a 3x3 grid "
                    "(the persona itself / others / the world × stable / changing / fictional), "
                    "scored out of 100 against an abstract rubric — not text similarity.")
@@ -411,7 +411,7 @@ class Plugin:
     def report_md(result: dict[str, Any]) -> str:
         rows = result.get("rows") or []
         labels = dict(result.get("criteria") or [c[:2] for c in CRITERIA])
-        md = ["# Persona Evaluation", "",
+        md = ["# 3×3 Persona Test", "",
               "9 quadrants: the persona itself / others / the world × stable / changing / fictional. "
               "Each answer scored out of 100 (5 criteria × 20): " + "、".join(l for _, l in labels.items()), ""]
         for p in result.get("persona_order") or []:
