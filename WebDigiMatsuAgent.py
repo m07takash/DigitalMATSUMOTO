@@ -10539,6 +10539,13 @@ def _evaluation_screen():
 
     _state_pfx = f"_eval_{_meta['folder']}"
 
+    # ---------- A plugin's own tools before the upload (e.g. making its test set) ----------
+    if hasattr(_plugin, "render_tools"):
+        try:
+            _plugin.render_tools(dict(st.session_state.web_service), dict(st.session_state.web_user))
+        except Exception as _e_tools:
+            st.error(f"{_meta['display_name']}: {_e_tools}")
+
     # ---------- Upload ----------
     _uploader_key = f"eval_upload_{_meta['folder']}_{st.session_state.get(_state_pfx + '_upload_counter', 0)}"
     _uploaded = st.file_uploader(

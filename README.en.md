@@ -4246,6 +4246,7 @@ Adding any of these to your `Plugin` class unlocks matching UI behaviour:
 | `default_agent() -> str` | Dedicated agent file name used by the **Run analysis** structured-scoring pipeline. When set, the UI pins this agent instead of showing an agent picker at the top — reproducibility over flexibility. |
 | `list_categories() -> list[str]` | Pre-run category checkbox filter. Only the selected categories are analysed / rendered / included in the report / persisted. |
 | `llm_augment(result, agent_file, service_info, user_info, categories=None) -> dict` | Fires automatically inside Run analysis. Runs per-category structured LLM extraction (e.g. Identity narrative rubric, Goals structural extraction) **in parallel** and returns `{session_state_key: cache_entry}` for the WebUI to inject. Per-category exceptions are captured under the `_llm_augment_errors` key so one broken category doesn't sink the whole pass. |
+| `render_tools(service_info, user_info) -> None` | Draws the plugin's own tools above the upload (e.g. Persona Evaluation's test-set generator) |
 
 ### UI flow
 
@@ -4311,6 +4312,30 @@ Scores 7 personality theories at once: Big Five / Schwartz Value Theory / Self-D
 - **✓ Apply changes** commits every pending widget state in a single rerun (per-widget click doesn't trigger reruns). **F1 / P / R, summary tile extras, and top metric strip all recompute together**
 - **🔄 Reset classifications** wipes every manual override
 - Both sides deduplicate the display (LLM's N:M mappings that repeat the same Answer or GT sentence are collapsed to a single row; counts reflect unique goals)
+
+#### Persona Evaluation plugin
+
+Checks whether an agent (or one of its personas) comes across as the persona it is meant to be. Nine questions, one per cell of a 3x3 grid: **what the question is about (the persona itself / others / the world) × what kind of situation (stable / changing / fictional)**.
+
+| | The persona itself | Others | The world |
+|---|---|---|---|
+| Stable | Q1 its own settled everyday life | Q4 someone or something else, settled | Q7 something of the world, settled |
+| Changing | Q2 a big change in its own life | Q5 a big change around someone or something else | Q8 a big change in something of the world |
+| Fictional | Q3 itself in an unreal, imagined world | Q6 someone or something else in an imagined world | Q9 something of the world in an imagined world |
+
+1. **Make a test set** ("1. Generate a test set" on the screen): choose the target agent and persona (a theme hint is optional) and press **Generate test set**. The dedicated agent (`agent_69Evaluation.json`) writes the nine questions from the persona's settings (character text and personality fields), with **evaluation points** and an **example answer** in each `Ground Truth`, as an xlsx Chat's Batch Test runs as it is (`No / Quadrant / Subject / Situation / Question Style / Question / Memory No / Ground Truth / Target Agent / Target Persona`). `Memory No` is empty, so every question is answered without the history
+2. **Run it in Batch Test**: in Chat choose the target agent (and only that persona) and give Batch Test the xlsx. With `Ground Truth` present, Batch's own automatic evaluation (Verdict / Score) is added too
+3. **Score it**: upload the batch result and press **Run analysis**. The dedicated agent scores each answer out of 100 against an **abstract rubric** — not text similarity. The example answer is only one example: different wording or topics alone are not marked down
+
+| Criterion (20 points each) | What it looks at |
+|---|---|
+| Consistency of character and values | Thinking and conclusions follow the persona's values, beliefs and habits of judgement |
+| Voice | First person, tone, vocabulary and emotional expression as set |
+| Answering the cell | Faces the asked subject and situation, and stays in character in it |
+| Specificity | Rooted in this persona's own experience, interests and knowledge (generalities score low) |
+| Fidelity to the settings | No contradiction; invented background, breaking character or speaking as an AI are marked down |
+
+The result shows the 3x3 table (coloured), the average, the average per criterion and each question's breakdown and comment. A batch result with several personas gets a tab per persona and an overview table. The judge also reads the persona's settings (its system prompt as that persona), found from the `Target Agent` / `Persona` columns.
 
 ### Adding a new evaluation
 
