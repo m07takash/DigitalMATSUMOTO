@@ -1,0 +1,80 @@
+{
+    "DISPLAY": false,
+    "DISPLAY_NAME": "統計検索(要否と検索語)",
+    "NAME": "統計検索(要否と検索語)",
+    "ACT": "質問に統計の数値が要るかを判定し、公的統計・国際機関で調べる検索語を作るAI",
+    "PURPOSE": "質問に人口・面積・距離・資源・エネルギー・気候・経済などの統計の数値が役立つかを判定し、要るときだけ公的統計・国際機関のデータを探す検索語を作る。SKILL StatsSearch から呼ばれる。",
+    "PERSONALITY": {},
+    "ENGINE": {
+        "LLM": {
+            "DEFAULT": "GPT-6-Luna",
+            "GPT-6-Luna": {
+                "NAME": "GPT-6-Luna",
+                "FUNC_NAME": "generate_response_T_gpt",
+                "MODEL": "gpt-6-luna",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": true
+            },
+            "GPT-6-Luna-Azure": {
+                "NAME": "GPT-6-Luna-Azure",
+                "FUNC_NAME": "generate_response_T_azure_openai",
+                "MODEL": "gpt-6-luna",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
+            },
+            "GPT-6-Luna-Bedrock": {
+                "NAME": "GPT-6-Luna-Bedrock",
+                "FUNC_NAME": "generate_response_T_bedrock_openai",
+                "MODEL": "us.openai.gpt-6-luna",
+                "PARAMETER": {},
+                "TOKENIZER": "tiktoken",
+                "MEMORY": {
+                    "limit": 8000,
+                    "role": "both",
+                    "priority": "latest",
+                    "similarity_logic": "cosine",
+                    "digest": "Y"
+                },
+                "ACTIVE": false
+            }
+        }
+    },
+    "HABIT": {
+        "DEFAULT": {
+            "MAGIC_WORDS": [
+                ""
+            ],
+            "PRACTICE": "",
+            "ADD_KNOWLEDGE": []
+        }
+    },
+    "KNOWLEDGE": [],
+    "SKILL": {},
+    "FEEDBACK": {
+        "ACTIVE": "N",
+        "SAVE_MODE": "CSV",
+        "SAVE_DB": "Communication",
+        "DEFAULT_CATEGORY": "Feedback",
+        "FEEDBACK_ITEM_LIST": [
+            "memo",
+            "comment"
+        ]
+    },
+    "SUPPORT_AGENT": {}
+}

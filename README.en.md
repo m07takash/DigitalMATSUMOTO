@@ -2087,6 +2087,23 @@ None fires "always" — the description of each tool explicitly reads `Use ONLY 
 **MAGIC_WORDS must be explicit imperative sentences**: fragments like 「英訳して」 or 「パワポで」 show up in ordinary conversation and make SKILLs fire constantly. Follow the HABIT convention (`エシカルチェックしてください。`) and include the full 「〜してください。」 ending. Leave fuzzy triggering to Thinking Mode.
 **Retired**: `HABIT.TOOL_PICK` and `practice_55ToolPick.json` are no longer needed. Bundled agents have `HABIT.TOOL_PICK` removed. Legacy `SKILL.TOOL_LIST` + `INACTIVE_TOOLS` is auto-converted at load time (every entry lands on `BEFORE` + `MERGE: "CONTEXT"`).
 
+#### Statistics search (`StatsSearch`) and per-persona SKILLs
+
+**`StatsSearch`** is a BEFORE SKILL that searches outside only when the question needs statistics (`user/common/tool/stats_search.py`). Any agent can use it.
+
+1. A small support agent (`agent_51StatsSearch.json`; an agent can swap it with `SUPPORT_AGENT.STATS_SEARCH`) decides whether figures on population, area, distance, resources, energy, food, water, climate, disasters or the economy would help. If not, nothing is added (that one call only)
+2. If so, it writes up to 3 search requests (`ARGS_HINT.max_queries`) and runs them in parallel on the web-search engine (`ARGS_HINT.engine`, else `WEB_SEARCH_DEFAULT`), asking for figures with unit, year and source from public statistics and international bodies (Statistics Bureau of Japan / e-Stat, GSI, JMA, the UN, the World Bank, OECD, IMF, IEA, FAO, WHO, IPCC and so on)
+3. The result goes in before the answer as reference material with sources (`MERGE: CONTEXT`)
+
+To use it for a whole agent, add `"StatsSearch": {"PHASE": "BEFORE", "MERGE": "CONTEXT", "AS_REFERENCE": true}` to `SKILL.TOOLS`.
+
+**Per-persona SKILLs**: SKILL names in a persona's `skills` column (comma separated; the `skills` property in Notion) run **only when that persona answers**. A leading `-` (e.g. `-WebSearch`) takes the result of a skill the turn ran out of that persona's input only.
+
+- The turn's BEFORE SKILLs run once on the agent before the personas fan out. A persona's SKILLs then run inside that persona's execution, on the user's question
+- The settings (PHASE / MERGE / HEADER / ARGS_HINT) come from the agent's `SKILL.TOOLS` when the skill is there, else it is treated as BEFORE / CONTEXT. AFTER SKILLs cannot be per persona
+- The record goes into that persona's answer under `prompt.skills` (with `persona` set to its name); the other personas' records are unchanged
+- The Round sets `StatsSearch` in Domon's `skills` (statistics only when the talk is about quantities and scale)
+
 **Persistence & display**:
 - BEFORE SKILL results: saved under `prompt.skills` as `{name: {phase, merge, order, header, as_reference, raw, wrapped, input, export_contents, model, prompt_token, response_token}}`, rendered as a block in Detail Information's User query pane
 - AFTER SKILL results: saved under `response.skills` in the same shape (`text` for `APPEND`; `chars_in` / `chars_out` / `applied` for `REPLACE`). A `REPLACE` edit is also recorded in `response.rewrites`
@@ -2811,6 +2828,7 @@ Chosen with **Persona mode** under "Personas:" in the sidebar (default: the agen
 | `character_icon` | str | Image for the answer avatar in the WebUI. A path from the app root or `character/`, or a URL (a files property in Notion) |
 | `character_image` | str | Portrait of the persona (same forms). Used for the avatar, cropped square from the top, when `character_icon` is empty |
 | `engine` | str | The engine this persona answers with. A name from the template's `ENGINE.LLM` (e.g. `Claude-Opus-5.6`) wins over the engine picked in the WebUI or API; empty or `USER` uses the pick. A name the template lacks, or an engine it has turned off (`ACTIVE: false`), is an error (the turn stops before anyone answers) |
+| `skills` | str | SKILL names run only when this persona answers (comma separated). `-Name` takes a skill the turn ran out of this persona's input (see "Statistics search and per-persona SKILLs") |
 | `active` | `Y`/`N` | Logical deletion |
 
 **Notion schema** (one page per persona):

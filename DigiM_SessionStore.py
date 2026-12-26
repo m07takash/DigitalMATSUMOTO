@@ -171,6 +171,21 @@ CREATE INDEX IF NOT EXISTS idx_digim_chat_history_session_seq
 """
 
 
+def _pg_port() -> int:
+    # Modules build their connection settings at import, also where PostgreSQL
+    # is not used; a placeholder such as "<port number>" left from
+    # system.env_sample must not stop the app from starting.
+    raw = (os.getenv("POSTGRES_PORT") or "").strip().strip('"').strip("'")
+    if not raw:
+        return 5432
+    try:
+        return int(raw)
+    except ValueError:
+        import logging
+        logging.getLogger(__name__).warning("POSTGRES_PORT is not a number; using 5432")
+        return 5432
+
+
 def pg_connect_kwargs() -> dict:
     """psycopg2.connect() arguments from POSTGRES_* in the environment.
 
@@ -180,7 +195,7 @@ def pg_connect_kwargs() -> dict:
     """
     cfg = {
         "host":     os.getenv("POSTGRES_HOST"),
-        "port":     int(os.getenv("POSTGRES_PORT") or 5432),
+        "port":     _pg_port(),
         "dbname":   os.getenv("POSTGRES_DB"),
         "user":     os.getenv("POSTGRES_USER"),
         "password": os.getenv("POSTGRES_PASSWORD"),

@@ -26,6 +26,7 @@ import copy
 import json
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -45,7 +46,7 @@ _PERSONA_COLUMNS = [
     "company", "dept", "name", "act", "purpose",
     "personality", "habits", "knowledge", "define_code",
     "character_text", "character_file", "active",
-    "character_image", "character_icon", "engine",
+    "character_image", "character_icon", "engine", "skills",
 ]
 _JSON_COLUMNS = {"org", "personality", "define_code"}
 _LIST_COLUMNS = {"habits", "knowledge"}
@@ -61,6 +62,9 @@ def _parse_cell(col, value):
         s = ""
     else:
         s = str(value).strip()
+    if col == "skills":
+        # SKILL names this persona adds (`-Name` takes one away); empty = the agent's own
+        return [v.strip() for v in re.split(r"[,、\n]", s) if v.strip()]
     if not s:
         if col == "active":
             return "Y"

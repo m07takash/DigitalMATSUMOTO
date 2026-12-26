@@ -643,6 +643,64 @@ def _call_skill(service_info, user_info, session_id, session_name,
     return str(result), [], _meta
 
 
+def _persona_skill_overrides(persona):
+    """(names to add, names to take away) from the persona `skills` column."""
+    names = [str(n).strip() for n in ((persona or {}).get("skills") or []) if str(n).strip()]
+    return ([n for n in names if not n.startswith("-")],
+            [n[1:].strip() for n in names if n.startswith("-") and n[1:].strip()])
+
+
+def _strip_skill_block(text, name):
+    return re.sub(r"\n?\[SKILL:%s BEGIN\].*?\[SKILL:%s END\]\n?" % (re.escape(name), re.escape(name)),
+                  "", text or "", flags=re.DOTALL)
+
+
+def _run_persona_skills(service_info, user_info, session, session_id, session_name, agent_file,
+                        agent, persona, user_input, execution, rag_query_text=""):
+    """A persona's own SKILLs, for this persona's answer only. The turn's
+    BEFORE skills ran once, on the agent, before the personas fanned out;
+    a persona may add skills nobody else runs, or take one of those away.
+    Returns (user_input, execution) — the execution copied, so the other
+    personas keep the turn's skill logs."""
+    add, remove = _persona_skill_overrides(persona)
+    if not (add or remove):
+        return user_input, execution
+    logs = dict(execution.get("_SKILL_CONTEXT_LOGS") or {})
+    for name in remove:
+        user_input = _strip_skill_block(user_input, name)
+        logs.pop(name, None)
+    question = dmt.strip_skill_wraps(execution.get("_META_QUERY_TEXT") or rag_query_text or user_input)
+    who = (persona or {}).get("name") or (persona or {}).get("persona_id") or ""
+    for name in add:
+        if name in logs:
+            continue    # already ran for the whole turn
+        cfg = (getattr(agent, "skill_tools", {}) or {}).get(name) or {"PHASE": "BEFORE", "MERGE": "CONTEXT",
+                                                                       "AS_REFERENCE": True}
+        if dma.normalize_skill_phase(cfg.get("PHASE")) != "BEFORE":
+            import logging as _lg_ps
+            _lg_ps.getLogger(__name__).warning("persona %s: SKILL %s is not a BEFORE skill; persona skills run before the answer only",
+                           who, name)
+            continue
+        dmmsg.skill(session, [name], "BEFORE", service_info)
+        out, exp, meta = _invoke_skill(service_info, user_info, session_id, session_name,
+                                       agent_file, name, question, add_info=dict(cfg.get("ARGS_HINT") or {}))
+        merge = cfg.get("MERGE") or "CONTEXT"
+        wrapped = ""
+        if out and not meta.get("error"):
+            wrapped = (dmt.wrap_skill_context(name, out, cfg.get("HEADER"), exp) if merge == "CONTEXT"
+                       else dmt.wrap_skill_prompt(name, out, cfg.get("HEADER")) if merge == "PROMPT" else "")
+        if wrapped:
+            user_input = f"{user_input}\n{wrapped}"
+        logs[name] = {"phase": "BEFORE", "merge": merge, "order": cfg.get("ORDER"),
+                      "header": cfg.get("HEADER") or "", "as_reference": bool(cfg.get("AS_REFERENCE", True)),
+                      "raw": out, "wrapped": wrapped, "export_contents": exp or [], "input": question,
+                      "model": meta.get("model", ""), "prompt_token": meta.get("prompt_token", 0),
+                      "response_token": meta.get("response_token", 0),
+                      "duration_sec": meta.get("duration_sec"), "error": bool(meta.get("error")),
+                      "persona": who}
+    return user_input, dict(execution, _SKILL_CONTEXT_LOGS=logs)
+
+
 def _as_int(value):
     try:
         return int(value or 0)
@@ -1249,6 +1307,10 @@ def DigiMatsuExecute(service_info, user_info, session_id, session_name, agent_fi
     dma.apply_overwrite(agent, overwrite_items)
     # A persona with its own engine answers with it, whatever the run picked.
     _persona_engine = dma.apply_persona_engine(agent, agent_file, persona)
+    # ... and with its own SKILLs on top of (or instead of) the turn's.
+    user_input, execution = _run_persona_skills(service_info, user_info, session, session_id, session_name,
+                                                agent_file, agent, persona, user_input, execution,
+                                                rag_query_text)
 
     # Build content context
     contents_context = ""
