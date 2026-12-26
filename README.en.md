@@ -4342,8 +4342,11 @@ Checks whether an agent (or one of its personas) comes across as the persona it 
 | Fictional | Q3 itself in an unreal, imagined world | Q6 someone or something else in an imagined world | Q9 something of the world in an imagined world |
 
 1. **Make a test set** ("1. Generate a test set" on the screen): choose the target agent and persona (a theme hint is optional) and press **Generate test set**. The dedicated agent (`agent_69Evaluation.json`) writes the nine questions from the persona's settings (character text and personality fields), with **evaluation points** and an **example answer** in each `Ground Truth`, as an xlsx Chat's Batch Test runs as it is (`No / Quadrant / Subject / Situation / Question Style / Question / Memory No / Ground Truth / Target Agent / Target Persona`). `Memory No` is empty, so every question is answered without the history
+   - **Neutral by default** (Target agent "(neutral — no target)"): nine questions any agent or persona can answer, assuming no particular person. The evaluation points fit anyone (e.g. "the reaction to the change shows the order of the persona's values") and there is no example answer. `Target Agent` / `Target Persona` are left empty
+   - Choosing an agent tailors the nine questions, evaluation points and example answers to that agent (and persona)
 2. **Run it in Batch Test**: in Chat choose the target agent (and only that persona) and give Batch Test the xlsx. With `Ground Truth` present, Batch's own automatic evaluation (Verdict / Score) is added too
 3. **Score it**: upload the batch result and press **Run analysis**. The dedicated agent scores each answer out of 100 against an **abstract rubric** — not text similarity. The example answer is only one example: different wording or topics alone are not marked down
+   - A neutral set does not say who answered: choose the agent in **Agent that answered** on the screen (the persona comes from the batch result's `Persona` column). Without it the answers are scored on the evaluation points alone, without the persona's settings, and the screen says so
 
 | Criterion (20 points each) | What it looks at |
 |---|---|

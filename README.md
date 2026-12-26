@@ -4401,8 +4401,11 @@ LLM 講評は汎用ヘルパー `DigiM_Evaluation.llm_evaluate()` が `report_md
 | 架空 | Q3 自身の、非日常の架空の世界での状況 | Q6 自分以外の存在の、非日常の架空の世界での状況 | Q9 世界全体の対象の、非日常の架空の世界での状況 |
 
 1. **テストセットを作る**（画面の「1. Generate a test set」）: 対象のエージェントとペルソナを選び（テーマのヒントは任意）、**Generate test set**。専用エージェント（`agent_69Evaluation.json`）が、そのペルソナの設定（キャラクター設定・人格の項目）から9問を作り、各問の `Ground Truth` に**評価ポイント**と**期待する回答例**を入れる。Chat の Batch Test でそのまま回せる xlsx（`No / Quadrant / Subject / Situation / Question Style / Question / Memory No / Ground Truth / Target Agent / Target Persona`）でダウンロードする。`Memory No` は空なので、どの問も会話履歴なしで答える
+   - **既定はニュートラル**（Target agent が「(neutral — no target)」）: 特定の人物を想定せず、どのエージェント・ペルソナにも答えられる9問を作る。評価ポイントはどの人物にも当てはまる書き方（例:「変化への反応に、その人物の価値観の優先順位が表れている」）で、期待する回答例は付けない。`Target Agent` / `Target Persona` は空になる
+   - エージェントを選ぶと、そのエージェント（とペルソナ）の設定に合わせた9問と、評価ポイント・期待する回答例を作る
 2. **Batch Test で回す**: Chat で対象のエージェント（とそのペルソナだけ）を選び、Batch Test にこの xlsx を入れる。`Ground Truth` があるので Batch 側の自動評価（Verdict / Score）も付く
 3. **採点する**: Batch の結果の xlsx をアップロードして **Run analysis**。専用エージェントが1問ずつ、**抽象的な採点基準**で100点満点を付ける（テキストの類似度ではない）。回答例は一例として扱い、言い回しや話題が違うだけでは減点しない
+   - ニュートラルなセットは誰が答えたかを持たないので、画面の **Agent that answered** で答えたエージェントを選ぶ（ペルソナは Batch の結果の `Persona` 列から引く）。選ばないと、ペルソナの設定を読まずに評価ポイントだけで採点し、画面に注意が出る
 
 | 採点基準（各20点） | 見ること |
 |---|---|

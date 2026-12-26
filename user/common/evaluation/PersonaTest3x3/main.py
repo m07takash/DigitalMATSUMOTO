@@ -68,6 +68,25 @@ GEN_PROMPT = """あなたは、AIエージェントが設定どおりのペル�
 %(profile)s
 """
 
+GEN_NEUTRAL_PROMPT = """あなたは、AIエージェントが設定どおりのペルソナを表現できているかを確かめるテストの作成者です。
+特定の人物を想定せず、どんなペルソナにも答えられ、しかも答えにその人らしさがはっきり出る質問を、次の9象限で1問ずつ作ってください。
+
+横軸（何についての質問か）: ジブン自身／他者／世界
+縦軸（どんな状況か）: 安定／変化／架空
+%(quadrants)s
+
+ルール:
+- 質問は回答者に直接話しかける形（「あなた」）。特定の職業・経歴・知識を前提にしない
+- 一般論で答えられる質問にしない。価値観・こだわり・経験・語り口が出ないと答えられない問い方にする
+- 「他者」は回答者以外の存在（人・組織・生き物・物など）、「世界」は社会・自然・技術・文化など世界全体の対象
+- 「変化」は日常に大きな変化が起きた場面、「架空」は「もし〜なら」のような非日常の仮想の場面
+- 1問だけで答えられるようにする（ほかの質問を前提にしない）。質問は1〜2文
+- 各問に、採点で見る「評価ポイント」を3〜5個付ける。どのペルソナにも使える書き方で、その象限で何が表れていれば設定どおりと言えるかを書く（例:「変化への反応に、その人物の価値観の優先順位が表れている」）
+%(hint)s
+出力は次の JSON だけ（説明文は書かない）:
+{"items": [{"quadrant": "Q1", "question": "", "points": ["", ""]}]}
+"""
+
 JUDGE_PROMPT = """あなたは、AIエージェントのペルソナ表現を採点する評価者です。
 【ペルソナ設定】の人物として、【回答】がどれだけその人らしく答えられているかを、下の採点基準で採点してください。
 テキストの一致度ではなく、ペルソナとしての表現の質を見ます。【期待】の回答例は一例なので、言い回しや取り上げた話題が違っても、それだけで減点しません。評価ポイントは目安として使います。
@@ -136,13 +155,19 @@ def persona_profile(agent_file, persona_name=""):
 
 
 def generate_test_set(agent_file, persona_name, gen_agent, hint=""):
-    profile, name = persona_profile(agent_file, persona_name)
-    prompt = GEN_PROMPT % {
+    """A test set for one agent / persona, or — with no agent_file — a
+    neutral one any persona can answer (generic evaluation points)."""
+    common = {
         "quadrants": "\n".join(f"- {q['id']}「{q['subject']}」×「{q['situation']}」: {QUADRANT_TEXT[q['id']]}"
                                for q in QUADRANTS),
         "hint": f"- テーマのヒント: {hint}\n" if hint else "",
-        "profile": profile,
     }
+    if agent_file:
+        profile, name = persona_profile(agent_file, persona_name)
+        prompt = GEN_PROMPT % dict(common, profile=profile)
+    else:
+        name, persona_name = "Neutral", ""
+        prompt = GEN_NEUTRAL_PROMPT % common
     raw, model = _llm(gen_agent, prompt)
     items = {str(i.get("quadrant", "")).upper(): i for i in (_json_obj(raw).get("items") or []) if isinstance(i, dict)}
     missing = [q["id"] for q in QUADRANTS if not _s((items.get(q["id"]) or {}).get("question"))]
@@ -156,7 +181,7 @@ def generate_test_set(agent_file, persona_name, gen_agent, hint=""):
             gt += "\n\n【期待する回答例】\n" + _s(it.get("example"))
         rows.append({"No": n, "Quadrant": q["id"], "Subject": q["subject"], "Situation": q["situation"],
                      "Question Style": "", "Question": _s(it.get("question")), "Memory No": "",
-                     "Ground Truth": gt, "Target Agent": agent_file, "Target Persona": persona_name or ""})
+                     "Ground Truth": gt, "Target Agent": agent_file or "", "Target Persona": persona_name or ""})
     return rows, name, model
 
 
@@ -183,7 +208,7 @@ def test_set_xlsx(rows):
     # A sheet without a Question column is skipped by Batch Test.
     about = wb.create_sheet("_About")
     for line in ([["3×3 Persona Test — test set"],
-                  ["1. Chat: choose the Target Agent (and only the Target Persona), then Batch Test with this file."],
+                  ["1. Chat: choose the Target Agent (and only the Target Persona) — any agent / persona for a neutral set — then Batch Test with this file."],
                   ["   Memory No is empty, so every question is answered without the conversation history."],
                   ["2. Evaluation > 3×3 Persona Test: upload the batch result and press Run analysis."],
                   [""], ["Quadrant", "Subject", "Situation", "What the question is about"]]
@@ -217,6 +242,20 @@ def _score_one(row, profile, agent_file):
     if any(v is None for v in scores.values()):
         return {"score": None, "criteria": scores, "comment": "", "error": f"unreadable judge output: {str(raw)[:200]}", "model": model}
     return {"score": sum(scores.values()), "criteria": scores, "comment": _s(data.get("comment")), "model": model}
+
+
+NEUTRAL = "(neutral — no target)"
+NEUTRAL_NONE = "(not chosen)"
+ANSWERED_KEY = "_pe9_answered"
+
+
+def _answered_agent():
+    try:
+        import streamlit as st
+        v = st.session_state.get(ANSWERED_KEY, "")
+    except Exception:
+        return ""
+    return "" if v in ("", NEUTRAL_NONE) else v
 
 
 def _grid(rows):
@@ -255,13 +294,19 @@ class Plugin:
                 st.caption("No agents available.")
                 return
             c1, c2 = st.columns(2)
-            agent_file = c1.selectbox("Target agent:", agents, key=K + "_agent")
-            try:
-                personas = [p.get("name") for p in dap.load_personas(agent_file) if p.get("name")]
-            except Exception:
-                personas = []
-            persona = c2.selectbox("Persona:", ["(the agent itself)"] + personas, key=K + "_persona")
-            persona = "" if persona == "(the agent itself)" else persona
+            agent_file = c1.selectbox("Target agent:", [NEUTRAL] + agents, key=K + "_agent",
+                                      help="Neutral: questions any persona can answer, with evaluation points "
+                                           "that fit anyone. Pick an agent to tailor the set to that persona.")
+            if agent_file == NEUTRAL:
+                agent_file, persona = "", ""
+                c2.caption("No target: the set can be run on any agent / persona.")
+            else:
+                try:
+                    personas = [p.get("name") for p in dap.load_personas(agent_file) if p.get("name")]
+                except Exception:
+                    personas = []
+                persona = c2.selectbox("Persona:", ["(the agent itself)"] + personas, key=K + "_persona")
+                persona = "" if persona == "(the agent itself)" else persona
             hint = st.text_input("Theme hint (optional):", key=K + "_hint",
                                  placeholder="e.g. work and family / a recent hobby")
             busy = st.empty()
@@ -284,14 +329,19 @@ class Plugin:
             rows = st.session_state.get(K + "_rows")
             if rows:
                 st.caption(f"Generated with {st.session_state.get(K + '_model', '')} for "
-                           f"{rows[0]['Target Agent']}{' / ' + rows[0]['Target Persona'] if rows[0]['Target Persona'] else ''}.")
+                           + (f"{rows[0]['Target Agent']}{' / ' + rows[0]['Target Persona'] if rows[0]['Target Persona'] else ''}."
+                              if rows[0]["Target Agent"] else "no target (neutral)."))
                 st.dataframe(pd.DataFrame(rows)[["Quadrant", "Subject", "Situation", "Question"]],
                              hide_index=True, use_container_width=True)
                 st.download_button("Download test set (.xlsx)", data=st.session_state[K + "_xlsx"],
                                    file_name=st.session_state[K + "_file"], key=K + "_dl",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            st.caption("2. In Chat, choose the target agent (and only that persona) and run the file in **Batch Test**. "
+            st.caption("2. In Chat, choose the agent (and only the persona to test) and run the file in **Batch Test**. "
                        "3. Upload the batch result below and press **Run analysis**.")
+        # A neutral set does not say who answered; the judge needs whose settings to hold the answers to.
+        st.selectbox("Agent that answered (for a test set without a target):", [NEUTRAL_NONE] + agents,
+                     key=ANSWERED_KEY, help="Used only for rows whose Target Agent is empty. The persona is taken "
+                                            "from the batch result's Persona column.")
 
     # ---- 3. scoring -------------------------------------------------------
     @staticmethod
@@ -327,7 +377,10 @@ class Plugin:
     def llm_augment(result, agent_file, service_info=None, user_info=None, categories=None):
         rows = result.get("rows") or []
         profiles = {}
+        answered = _answered_agent()
         for r in rows:
+            if not r["target_agent"] and answered:
+                r["target_agent"] = answered
             key = (r["target_agent"], r["persona"] if r["persona"] != "(agent)" else r["target_persona"])
             if key not in profiles and key[0]:
                 try:
@@ -353,6 +406,7 @@ class Plugin:
             r.pop("_profile_key", None)
             r.update(o)
         result["scored"] = True
+        result["no_profile"] = sum(1 for r in rows if not r["target_agent"])
         result["judge"] = agent_file
         result["scored_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return {}
@@ -366,6 +420,9 @@ class Plugin:
             st.info("Not scored yet: Run analysis scores the answers with the evaluation agent.")
             return
         labels = dict(result.get("criteria") or [c[:2] for c in CRITERIA])
+        if result.get("no_profile"):
+            st.warning(f"{result['no_profile']} answer(s) were scored without the persona's settings (a test set "
+                       "without a target, and no 'Agent that answered' chosen). Choose it above and run again.")
         order = result.get("persona_order") or ["(agent)"]
         if len(order) > 1:
             comp = pd.DataFrame({p: {r["quadrant"]: r.get("score") for r in rows if r["persona"] == p} for p in order}).T

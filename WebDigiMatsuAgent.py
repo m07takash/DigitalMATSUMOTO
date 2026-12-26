@@ -13948,6 +13948,9 @@ f"nodes {_missed_n_main} / edges {_missed_e_main}."
                      one-to-one row mapping openpyxl needs would be lost.
                 """
                 import shutil
+                # Eval-only runs no chat turn, so a new chat's session folder
+                # may not exist yet (it is made when a turn is saved).
+                Path(out_path).parent.mkdir(parents=True, exist_ok=True)
                 try:
                     from openpyxl import load_workbook
                 except Exception:
